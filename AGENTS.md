@@ -17,13 +17,14 @@ A visual testbed, kept apart from Armada on purpose. **Never change the Armada r
 - The camera frames the whole hull by itself (`View.frame`) and follows the wreck. Set `lab.orbit.raw=true` in a script to place it by hand.
 - Effects are births with a start time, so the clock can run backwards. Never step them.
 - `retake` keeps the views already on screen and solves only the new one up to `goal` (`kept`). Until it arrives the two views have different times, so `uTime` is set per view.
-- The new view must catch up in steps like those of playback (`pace`). Puffs live in a ring that overwrites the oldest: coarser steps give fewer births, and fireballs that should be gone stay.
+- The new view must catch up in steps like those of playback (`slowed`). Puffs live in a ring that overwrites the oldest: coarser steps give fewer births, and fireballs that should be gone stay.
+- The solver looks for contacts once for each `Sim.advance`, so other groups of steps give a slightly different wreck. A moment solved again must use the same groups.
 - Rigid sections copies Armada's formula from December 2026, read by hand. It does not follow later changes there.
 - GPU times on a laptop swing with clock speed and other load. Measure one run at a time and repeat.
 
 ## Checks
 - `npm test`: whole at rest, mass, momentum, same result twice, playback, no hull through itself.
-- `python3 -m http.server 8788 -d docs`, then `uv run --with playwright python tools/…`: `ui.py` walks the controls on phone and desktop and changes the comparison in a paused moment (its parts `walk desk long phone side` can run side by side), `live.py --measure` measures, `shot.py` takes stills, `passes.py` shows what the GPU spends time on.
+- `python3 -m http.server 8788 -d docs`, then `uv run --with playwright python tools/…`: `ui.py` walks the controls on phone and desktop and changes the comparison in a paused moment (its parts `walk desk long phone side again` can run side by side), `live.py --measure` measures, `shot.py` takes stills, `passes.py` shows what the GPU spends time on.
 - `tools/play.py` plays every scene to its end like a visitor. Always run it before publishing: a crash at 5 s once slipped past stills and short runs.
 - `tools/look.sh` makes a sheet of ten standard stills. Look at it after every change to picture or solver.
 

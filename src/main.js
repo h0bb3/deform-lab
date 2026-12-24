@@ -202,11 +202,13 @@ function layout(){
 }
 function pace(t){
   const real=1200/metres();
-  if(state.pace==='real')return real;
+  return state.pace==='real'?real:real*slowed(t);
+}
+function slowed(t){
   const list=scenarios[state.scene].pace;let i=1;
   while(i<list.length-1&&t>list[i][0])i++;
   const [a,b]=[list[i-1],list[i]];
-  return real*mix(a[1],b[1],smooth(t,a[0],b[0]));
+  return mix(a[1],b[1],smooth(t,a[0],b[0]));
 }
 
 // Look around: drag to turn, pinch or wheel to come closer, right drag to move.
@@ -300,17 +302,18 @@ function draw(dt){
   // Someone moved the timeline: solve towards that moment, a slice at a time.
   if(goal!==null&&!kept){t=goal;limit=48;}
   // Changed comparison: the new hull catches up in steps like those of playback,
-  // so that sparks and gas are as many and as old as if it had been there.
+  // so that sparks and gas are as many and as old as if it had been there. The
+  // same steps for every length. A drag under way goes on in its own steps.
   if(kept){
-    const T0=performance.now(),late=()=>views.filter(v=>v.run.t<goal&&(v.run.ready??1)>=1);
+    const T0=performance.now(),late=()=>views.filter(v=>v.joins&&v.run.t<goal&&(v.run.ready??1)>=1);
     t=goal;shake=0;
-    for(const v of views)if(v.seen<-8)v.to(def.pace[0][0]);else if(v.run.t>goal)v.to(goal);
+    for(const v of views)if(v.seen<-8){v.joins=true;v.to(def.pace[0][0]);}else if(v.run.t>goal||!v.joins&&v.run.t<goal)v.to(goal,48);
     for(let l=late();l.length&&(test||performance.now()-T0<30);l=late())
-      for(const v of l)v.to(Math.min(goal,v.run.t+clamp(pace(v.run.t)/60,1/240,1/30)));
+      for(const v of l)v.to(Math.min(goal,v.run.t+slowed(v.run.t)/60));
   }else for(const v of views){const got=v.to(t,limit);if(got<t)t=got;}
   if(!kept&&views.length>1&&views[0].run.t!==views[1].run.t)for(const v of views)if(v.run.t>t)v.to(t,limit);
   if(goal!==null){
-    const there=views.every(v=>v.run.t>=goal-1e-6);if(there){goal=null;kept=false;}
+    const there=views.every(v=>v.run.t>=goal-1e-6);if(there){goal=null;kept=false;for(const v of views)v.joins=false;}
     $('note').hidden=there;if(!there&&views.every(v=>(v.run.ready??1)>=1))$('note').textContent=`Solving to ${(goal*metres()/1200).toFixed(1)} s`;
   }
   state.t=t;

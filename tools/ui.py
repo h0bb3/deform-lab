@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import sys
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -51,6 +51,20 @@ def moment(b,size,length,**phone):
     p.click('#play');slide(p,'time',900);p.wait_for_timeout(60);p.click('#again');p.wait_for_timeout(200);check('Replay during a drag leaves no message',p.evaluate("document.getElementById('note').hidden"))
     p.evaluate("document.querySelector('#scenes button:nth-child(2)').click()");p.wait_for_timeout(200);h=p.evaluate(now);check('new scene starts over',h['play'] and h['t']<0)
     p.close()
+def again(b):
+    """The same moment is the same wreck, tear for tear, however one gets there."""
+    wreck="()=>lab.views.filter(v=>v.tech==='live').map(v=>[v.run.sim.tears,v.run.x.slice(0,v.run.N*3).reduce((a,x)=>a+x*x,0)])[0]"
+    def drag(scene,early):
+        p=b.new_page(viewport={'width':900,'height':600});note(p,'again');p.goto(url+f'?scene={scene}&detail=low&with=rigid');p.wait_for_function('window.lab');p.click('#play')
+        slide(p,'time',900)
+        if not early:settle(p)
+        p.uncheck('#compare');settle(p);w=p.evaluate(wreck);p.close();return w
+    for scene in('strike','collision'):
+        l,e=drag(scene,False),drag(scene,True);check(f'{scene}: comparison off after and during a drag {l[0]} {e[0]}',l==e)
+    p=b.new_page(viewport={'width':900,'height':600});note(p,'again');p.goto(url+'?scene=strike&tech=bent&detail=low');p.wait_for_function('window.lab');p.click('#play');slide(p,'time',900);settle(p);found=[]
+    for size in(50,0,100):
+        slide(p,'size',size);p.select_option('#other','live');settle(p);found.append(p.evaluate(wreck));p.uncheck('#compare');settle(p)
+    check(f'three hull lengths {[f[0] for f in found]}',found[0]==found[1]==found[2]);p.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -78,5 +92,6 @@ with sync_playwright() as pw:
     if 'long' in parts:moment(b,(1440,900),85)
     if 'phone' in parts:moment(b,(390,844),20,**touch)
     if 'side' in parts:moment(b,(844,390),50,**touch)
+    if 'again' in parts:again(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)
