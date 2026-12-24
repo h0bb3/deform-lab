@@ -19,6 +19,8 @@ A visual testbed, kept apart from Armada on purpose. **Never change the Armada r
 - `retake` keeps the views already on screen and solves only the new one up to `goal` (`kept`). Until it arrives the two views have different times, so `uTime` is set per view.
 - The new view must catch up in steps like those of playback (`slowed`). Puffs live in a ring that overwrites the oldest: coarser steps give fewer births, and fireballs that should be gone stay.
 - The solver looks for contacts once for each `Sim.advance`, so other groups of steps give a slightly different wreck. A moment solved again must use the same groups.
+- `LiveRun` records bay pressures (`gas.p`) on its tape and exposes the pressure at the displayed time as `run.p`. `View.spawn` must read `run.p`, never `run.gas.p` (which in `Baked` holds the zeroed post-bake pressure).
+- `#note` has `pointer-events: none` and moves into the visible hull area (`--note-y` from `layout()`, or left of the drawer on short landscape screens) when the mobile Controls sheet is open.
 - Rigid sections copies Armada's formula from December 2026, read by hand. It does not follow later changes there.
 - GPU times on a laptop swing with clock speed and other load. Measure one run at a time and repeat.
 

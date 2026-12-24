@@ -79,3 +79,16 @@ test('a broken hull does not pass through itself',()=>{
 test('going back brings the old tear count back',()=>{
   const def=scenarios.strike,run=new LiveRun(hull(def),def,plain);run.to(3);const n=run.tears;run.to(-1);assert.equal(run.tears,0);run.to(3);assert.equal(run.tears,n);
 });
+test('baked and rewound playback keep the bay gas pressure of that moment',()=>{
+  const def=scenarios.reactor,s=hull(def),live=new LiveRun(s,def,plain),baked=new BakedRun(s,def,plain);
+  while(!baked.bake(1e9));
+  assert.ok(Math.max(...baked.gas.p)<1e3,'post-bake gas pressure has already vented');
+  for(const t of [.2,.5,3.2]){
+    live.to(t);baked.to(t);
+    const topLive=Math.max(...live.p),topBaked=Math.max(...baked.p);
+    assert.ok(topLive>2e5,`live pressure ${topLive} at ${t} s`);
+    assert.ok(Math.abs(topBaked-topLive)/topLive<.25,`baked ${topBaked} vs live ${topLive} at ${t} s`);
+  }
+  live.to(6);live.to(.2);
+  assert.ok(Math.max(...live.p)>1e6,'rewound live run lost gas pressure');
+});

@@ -101,7 +101,7 @@ class View{
       const sign=(s.centre[k*3+1]-mid[1])*n[1]+(s.centre[k*3+2]-mid[2])*n[2]<0?-1:1;
       const o=[0,1,2].map(r=>(D[g+r*4]*n[0]+D[g+r*4+1]*n[1]+D[g+r*4+2]*n[2])*sign),l=Math.hypot(...o)||1;
       const shell=kind===0||kind===4;
-      let power=run.gas?clamp(run.gas.p[bay]/4e6,0,1):this.def.name==='Reactor blast'?Math.exp(-t/2):0;
+      let power=run.p?clamp(run.p[bay]/4e6,0,1):this.def.name==='Reactor blast'?Math.exp(-t/2):0;
       if(shell&&this.bayOpen[bay]<14){power=Math.max(power,.42);this.bayOpen[bay]++;}
       if(!shell)power*=.4;
       effects.tear(p,v,o.map(h=>h/l),t,power,this.def.name==='Reactor blast'?1:.45,this.def.name==='Reactor blast'?power:0);
@@ -193,8 +193,12 @@ function layout(){
   const plain=document.body.classList.contains('plain');
   const right=small.matches||plain?0:296,
     // On a phone the open sheet takes the lower part, and the ship moves up.
-    sheet=small.matches&&h>w&&document.body.classList.contains('open')?$('panel').offsetHeight:0,
-    bottom=plain?0:document.querySelector('footer').offsetHeight+sheet;
+    open=small.matches&&!plain&&document.body.classList.contains('open'),
+    foot=document.querySelector('footer').offsetHeight,
+    sheet=open&&h>w?$('panel').offsetHeight:0,
+    bottom=plain?0:foot+sheet;
+  if(open&&h>480)document.documentElement.style.setProperty('--note-y',Math.round((h-foot-$('panel').offsetHeight)/2)+'px');
+  else document.documentElement.style.removeProperty('--note-y');
   const W=Math.round((w-right)*d),H=Math.round((h-bottom)*d),y=Math.round(bottom*d),full=[0,y,W,H];
   if(views.length<2)views[0]&&(views[0].rect=full);
   else if(small.matches&&h>w){const k=H>>1;views[0].rect=[0,y+k,W,H-k];views[1].rect=[0,y,W,k];}
@@ -287,12 +291,17 @@ function frame(now){
   frames++;if(now-since>500){fps=frames*1000/(now-since);frames=0;since=now;meter();}
   requestAnimationFrame(frame);
 }
+function readout(t){
+  const def=scenarios[state.scene];
+  if(goal===null)$('time').value=Math.round((t-def.pace[0][0])/(def.end-def.pace[0][0])*1000);
+  const real=t*metres()/1200;$('clock').textContent=(real<0?'−':'')+Math.abs(real).toFixed(1)+' s';
+}
 function draw(dt){
   const def=scenarios[state.scene];
   for(const v of views)if(v.run.bake&&v.run.ready<1){
     // Bake in slices so the page stays alive.
     const done=v.run.bake(test?1e9:24);failure(`Baking ${Math.round(v.run.ready*100)} %`);
-    if(!done){if(kept)continue;return;}
+    if(!done){if(kept)continue;readout(state.t);return;}
     $('note').hidden=true;
   }
   let step=state.playing?dt*pace(state.t)*speed():0;
@@ -333,8 +342,7 @@ function draw(dt){
   }
   stage.poll((tech,ms)=>tally(tech,{gpu:ms}));
   if(state.playing&&t>=def.end-.001){state.playing=false;sync();}
-  if(goal===null)$('time').value=Math.round((t-def.pace[0][0])/(def.end-def.pace[0][0])*1000);
-  const real=t*metres()/1200;$('clock').textContent=(real<0?'−':'')+Math.abs(real).toFixed(1)+' s';
+  readout(t);
 }
 function tally(tech,m){
   // Only count frames after the damage starts.
@@ -381,6 +389,7 @@ function sync(){
   for(const k in off){$(k).disabled=off[k];$(k).parentElement.classList.toggle('off',off[k]);if(off[k])$(k+'Out').textContent='not used here';}
   $('legend').hidden=!state.stress;
   $('play').classList.toggle('paused',!state.playing);$('play').setAttribute('aria-label',state.playing?'Pause':'Play');
+  readout(state.t);
 }
 function wire(){
   for(const [k,s] of Object.entries(scenarios)){

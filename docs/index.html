@@ -70,7 +70,7 @@ footer{position:fixed;left:0;right:0;bottom:0;height:60px;padding:0 14px;display
 #split::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:#ffffff40}
 #split b{position:absolute;bottom:16px;font-weight:600;text-shadow:0 1px 8px #000}
 #nameA{right:calc(50% + 14px)}#nameB{left:calc(50% + 14px)}
-#note{position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);margin:0;padding:10px 18px;background:var(--pane);border-radius:4px;font-variant-numeric:tabular-nums}
+#note{position:fixed;left:calc(50% - 148px);top:45%;transform:translate(-50%,-50%);margin:0;padding:10px 18px;background:var(--pane);border-radius:4px;font-variant-numeric:tabular-nums;pointer-events:none;max-width:calc(100vw - 32px);text-align:center}
 body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #split{display:none!important}
 @media (max-width:820px),(max-height:480px){
   header{left:16px;right:16px;top:calc(12px + env(safe-area-inset-top));max-width:none}
@@ -88,6 +88,8 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   body.open #scenes,body.open #split{visibility:hidden}
   #split{inset:0 0 calc(104px + env(safe-area-inset-bottom)) 0}
   #techniques button{min-height:44px}
+  #note{left:50%}
+  body.open #note{top:var(--note-y,calc((100dvh - 104px - env(safe-area-inset-bottom) - 58vh)/2))}
 }
 @media (max-width:820px) and (orientation:portrait){
   body.open #line{display:none}
@@ -102,7 +104,9 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   #panel{bottom:calc(56px + env(safe-area-inset-bottom));left:auto;width:340px;max-height:calc(100vh - 56px)}
   #split{bottom:calc(56px + env(safe-area-inset-bottom))}
   #split b{bottom:58px}
+  body.open #note{left:calc((100vw - 340px)/2);top:45%}
 }
+body.plain #note{left:50%;top:45%}
 @media (prefers-reduced-motion:reduce){#panel{transition:none}}
 </style>
 </head>
@@ -153,6 +157,6 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   <button id="more" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
 </footer>
 <p id="note" role="status" hidden></p>
-<script type="module" src="lab.js?v=9b8050d51ec2"></script>
+<script type="module" src="lab.js?v=cf219ec3b864"></script>
 </body>
 </html>
