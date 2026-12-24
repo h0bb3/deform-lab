@@ -1,0 +1,11 @@
+import {build} from 'esbuild';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+mkdirSync('docs',{recursive:true});
+const out=await build({entryPoints:['src/main.js'],bundle:true,minify:true,write:false,target:'es2022',format:'esm',legalComments:'inline'});
+const code=out.outputFiles[0].text,rev=createHash('sha256').update(code).digest('hex').slice(0,12);
+writeFileSync('docs/lab.js',code);
+writeFileSync('docs/three-license.txt',readFileSync('node_modules/three/LICENSE'));
+writeFileSync('docs/index.html',readFileSync('src/index.html','utf8').replace('/* STYLE */',()=>readFileSync('src/style.css','utf8')).replaceAll('REVISION',rev));
+writeFileSync('docs/.nojekyll','');
+console.log(rev,Math.round(Buffer.byteLength(code)/1024)+' KiB');

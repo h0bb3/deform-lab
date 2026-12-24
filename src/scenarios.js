@@ -1,0 +1,118 @@
+import {KIND} from './structure.js';
+import {Gas} from './gas.js';
+import {smooth,random} from './util.js';
+
+// Four ways to die. Each sets the hulls in place, gives the live solver its
+// forces and tells the simpler techniques where the damage starts.
+const turn=(yaw,pitch=0)=>{const c=Math.cos(yaw),s=Math.sin(yaw),k=Math.cos(pitch),z=Math.sin(pitch);
+  return (x,y,w)=>{const a=x*k-y*z,b=x*z+y*k;return [a*c+w*s,b,-a*s+w*c];};};
+
+// Straight in from a point on the skin.
+export const inward=([,y,z])=>{const l=Math.hypot(y,z)||1;return [0,-y/l,-z/l];};
+
+export const scenarios={
+  reactor:{
+    name:'Reactor blast',short:'Blast',movable:true,
+    line:'The reactor bursts amidships. Gas runs from room to room, the skin swells between its frames, then splits and vents.',
+    hulls:[{design:'ship'}],source:[-95,4,6],
+    end:15,camera:{yaw:.56,pitch:.17,dist:1290,target:[-20,0,0]},
+    pace:[[-1.6,1],[-.1,1],[.05,.3],[1.1,.34],[3,.62],[7,1]],
+    // Bent sections: where each one goes. c: its centre. Metres a second and
+    // radians a second, picked by hand instead of solved.
+    glide(c,r){
+      const d=[c.x-this.source[0],c.y*2.2,c.z*1.7],l=Math.hypot(...d)||1,near=Math.exp(-(l*l)/(330*330));
+      const v=(9+44*near)*(1+r()*.5);
+      return {v:[d[0]/l*v*.8+Math.sign(d[0])*5,d[1]/l*v,d[2]/l*v],w:[r.range(-.03,.03),-Math.sign(d[0])*d[2]/l*.12*near,Math.sign(d[0])*d[1]/l*.12*near]};
+    },
+    build(sim,{energy}){
+      const gas=new Gas(sim,{at:this.source,energy:6.2e13*energy});
+      // Fuel aft and a magazine forward cook off later.
+      gas.charge(Math.max(0,gas.first-3),2.1e13*energy,2.9);
+      gas.charge(Math.min(sim.s.bays-2,gas.first+4),1.9e13*energy,5.2);
+      sim.fields.push((s,h)=>gas.apply(s,h));
+      return gas;
+    },
+  },
+  strike:{
+    name:'Broken back',short:'Break',movable:true,
+    line:'A slug hits the flank. The middle goes first, the ends lag behind on their own weight, and the hull folds until the far side rips.',
+    hulls:[{design:'ship'}],source:[10,8,122],
+    end:16,camera:{yaw:.34,pitch:.46,dist:1480,target:[0,0,-60]},
+    pace:[[-1.6,1],[-.1,1],[.05,.4],[1.4,.45],[4,.8],[7,1]],
+    glide(c,r){
+      const e=(c.x-this.source[0])/270,g=Math.exp(-e*e),n=inward(this.source),v=78*g-14,turn=78*2*e*g/270;
+      return {v:[-Math.sign(e)*4,n[1]*v+r.range(-3,3),n[2]*v+r.range(-3,3)],w:[r.range(-.03,.03),n[2]*turn,-n[1]*turn]};
+    },
+    build(sim,{energy}){
+      const [X,Y,Z]=this.source,{s}=sim,in_=inward(this.source),push=1.75e11*energy,long=.8,list=[];
+      let sum=0;
+      for(let i=0;i<s.N;i++){
+        const dx=s.rest[i*3]-X,dy=s.rest[i*3+1]-Y,dz=s.rest[i*3+2]-Z;
+        const deep=dy*in_[1]+dz*in_[2],side2=dy*dy+dz*dz-deep*deep;
+        const w=Math.exp(-(dx*dx)/(105*105)-side2/(120*120))*(1-smooth(deep,20,430))*sim.m[i];
+        if(w>sim.m[i]*.01){list.push([i,w]);sum+=w;}
+      }
+      sim.fields.push(a=>{
+        if(a.time>long)return;
+        const k=push/long/sum*1.5708*Math.sin(a.time/long*3.1416);
+        for(const [i,w] of list){a.f[i*3+1]+=w*k*in_[1];a.f[i*3+2]+=w*k*in_[2];}
+      });
+      return null;
+    },
+  },
+  twist:{
+    name:'Runaway drive',short:'Twist',
+    line:'The stern thrusters jam and wring the hull like a cloth. Slanting folds run along the waist before the welds let go.',
+    hulls:[{design:'ship'}],source:[-330,0,0],
+    end:18,camera:{yaw:-.55,pitch:.2,dist:1300,target:[-150,0,0]},
+    pace:[[-1.2,1],[2,1],[3,.6],[7,.7],[10,1]],
+    glide(c,r){
+      const k=c.x<-300?.42:c.x<-120?.2:-.035;
+      return {v:[(c.x<-300?-7:2)+r.range(-1,1),c.x>-300&&c.x<-120?r.range(-8,8):0,c.x>-300&&c.x<-120?r.range(-8,8):0],w:[k,r.range(-.01,.01),r.range(-.01,.01)]};
+    },
+    build(sim,{energy}){
+      const {s}=sim,aft=[],fore=[];let a2=0,b2=0;
+      for(let i=0;i<s.N;i++){
+        const x=s.rest[i*3],r2=s.rest[i*3+1]**2+s.rest[i*3+2]**2,m=sim.m[i];
+        if(x<-445){aft.push(i);a2+=m*r2;}else if(x>-150){fore.push(i);b2+=m*r2;}
+      }
+      const torque=2.6e12*energy;
+      sim.fields.push(z=>{
+        const k=torque*smooth(z.time,0,1.4)*(1-smooth(z.time,5.5,7));
+        if(k<=0)return;
+        for(const [list,I,g] of [[aft,a2,k],[fore,b2,-k]])for(const i of list){
+          const j=i*3,m=sim.m[i]*g/I;
+          z.f[j+1]-=m*z.x[j+2];z.f[j+2]+=m*z.x[j+1];
+        }
+      });
+      return null;
+    },
+  },
+  collision:{
+    name:'Slow collision',short:'Ram',
+    line:'Four million tonnes meet the station spine at 110 m/s. Nothing bounces: the bow crumples, plates fold up and the two grind together.',
+    hulls:[
+      {design:'ship',at:[-640,-14,24],yaw:0,v:[62,0,0]},
+      {design:'spine',at:[118,0,-60],yaw:1.36,pitch:.05,v:[-48,0,0]},
+    ],
+    source:[20,0,0],end:17,camera:{yaw:.5,pitch:.33,dist:1430,target:[-150,0,20]},
+    pace:[[-1.2,1],[.2,1],[.8,.5],[4,.62],[8,1]],
+    build(sim){
+      sim.glow=.42;
+      sim.touch=26*Math.sqrt(4181/Math.max(1200,sim.s.N/2));
+      sim.touch=Math.min(31,Math.max(20,sim.touch));
+      return null;
+    },
+  },
+};
+export function place(def,s,energy,x,v){
+  def.hulls.forEach((h,b)=>{
+    if(!h.at)return;
+    const f=turn(h.yaw??0,h.pitch??0),k=Math.sqrt(energy);
+    for(let i=0;i<s.N;i++)if(s.body[i]===b){
+      const p=f(s.rest[i*3],s.rest[i*3+1],s.rest[i*3+2]);
+      for(let m=0;m<3;m++){x[i*3+m]=p[m]+h.at[m];if(v)v[i*3+m]=h.v[m]*k;}
+    }
+  });
+}
+export {KIND,random};

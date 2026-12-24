@@ -1,0 +1,145 @@
+import {Sim,step} from './sim.js';
+import {place} from './scenarios.js';
+import {random,smooth} from './util.js';
+
+// The solver, with a tape running beside it so time can go backwards.
+export class LiveRun{
+  constructor(s,def,params,{every=16}={}){
+    this.s=s;this.def=def;this.end=def.end;this.every=every;
+    const sim=this.sim=new Sim(s,{strength:params.strength,ductility:params.ductility});
+    place(def,s,params.energy,sim.x,sim.v);sim.p.set(sim.x);
+    this.gas=def.build(sim,params);
+    this.tape=[];this.ticks=0;this.x=new Float64Array(sim.cap*3);this.q=sim.q;this.N=sim.N;this.origin=sim.origin;this.heat=new Float32Array(sim.cap);
+    this.note();
+  }
+  note(){
+    const {sim,tape}=this,last=tape.at(-1);
+    tape.push({t:this.ticks*step,N:sim.N,x:Float32Array.from(sim.x.subarray(0,sim.N*3)),heat:Uint8Array.from(sim.heat.subarray(0,sim.N),h=>h*255),
+      tears:sim.tears,q:last&&last.tears===sim.tears?last.q:sim.s.N*3<65536?Uint16Array.from(sim.q):Int32Array.from(sim.q)});
+  }
+  run(n){
+    const {sim}=this;
+    while(n>0){
+      const k=Math.min(n,this.every-this.ticks%this.every);
+      sim.advance(k);this.ticks+=k;n-=k;
+      const cool=Math.exp(-k*step/2.6);
+      for(let i=0;i<sim.N;i++)sim.heat[i]*=cool;
+      if(this.ticks%this.every===0)this.note();
+    }
+  }
+  to(t,limit=Infinity){
+    this.t=t;const T0=performance.now(),{sim}=this,want=Math.min(this.end,Math.max(0,t));
+    let need=Math.floor(want/step)-this.ticks;
+    this.late=false;
+    if(need>limit){need=limit;this.late=true;}
+    if(need>0)this.run(need);
+    if(this.late)this.t=this.ticks*step;
+    const now=Math.max(0,Math.min(want,this.t)),head=this.ticks*step;
+    if(now>=head-1e-6){
+      const rest=Math.min(step,now-head),n=sim.N*3;
+      for(let i=0;i<n;i++)this.x[i]=sim.x[i]+sim.v[i]*rest;
+      this.q=sim.q;this.N=sim.N;this.heat.set(sim.heat.subarray(0,sim.N));
+    }else this.play(now);
+    this.cost=performance.now()-T0;
+  }
+  play(t){
+    const {tape,every}=this,w=every*step,i=Math.min(tape.length-1,Math.floor(t/w)),a=tape[i],b=tape[i+1]??this.live();
+    const f=b===a?0:Math.min(1,(t-a.t)/(b.t-a.t||1)),parent=this.sim.parent;
+    // A crack appears on the later frame's plates and opens from nothing.
+    const N=b.N,x=this.x;
+    const p=tape[i-1]??a,z=tape[i+2]??b;
+    for(let n=0;n<N;n++){
+      let k=n;while(k>=a.N)k=parent[k];
+      let m=k;while(m>=p.N)m=parent[m];
+      for(let c=0;c<3;c++){
+        const A=a.x[k*3+c],B=b.x[n*3+c];
+        // Curved path through the four nearest keys.
+        const va=(B-p.x[m*3+c])*.5,vb=n<z.N?(z.x[n*3+c]-A)*.5:B-A,g=f*f,h=g*f;
+        x[n*3+c]=(2*h-3*g+1)*A+(h-2*g+f)*va+(3*g-2*h)*B+(h-g)*vb;
+      }
+      this.heat[n]=(n<a.N?a.heat[n]+(b.heat[n]-a.heat[n])*f:b.heat[n]*f)/255;
+    }
+    this.N=N;this.q=b.q;
+  }
+  live(){const {sim}=this;return {t:this.ticks*step,N:sim.N,x:sim.x,heat:Uint8Array.from(sim.heat.subarray(0,sim.N),h=>h*255),q:sim.q};}
+  get pose(){return this;}
+  bytes(){let n=0,q=null;for(const f of this.tape){n+=f.N*8;if(f.q!==q)n+=f.q.byteLength;q=f.q;}return n;}
+}
+// Solved once, kept as sparse keys and played back.
+export class BakedRun extends LiveRun{
+  constructor(s,def,params){super(s,def,params,{every:30});this.ready=0;}
+  bake(ms){
+    const T0=performance.now(),total=Math.round(this.end/step);
+    while(this.ticks<total&&performance.now()-T0<ms)this.run(Math.min(30,total-this.ticks));
+    this.ready=this.ticks/total;return this.ready>=1;
+  }
+  to(t){
+    this.t=t;const T0=performance.now();
+    this.play(Math.min(this.end-1e-3,Math.max(0,t)));this.late=false;this.cost=performance.now()-T0;
+  }
+}
+
+// Fire, lamps and soot follow the same story in every technique.
+export class Story{
+  constructor(s,def,run){
+    this.s=s;this.def=def;this.run=run;const r=random('lamps');
+    const src=def.source,mid=Array.from({length:s.bays},()=>[0,0,0,0]);
+    for(let i=0;i<s.Q;i++){const m=mid[s.bay[i]];for(let c=0;c<3;c++)m[c]+=s.centre[i*3+c];m[3]++;}
+    this.mid=mid.map(m=>m.slice(0,3).map(v=>v/(m[3]||1)));
+    this.dark=this.mid.map((m,b)=>{
+      const second=s.hulls.length>1&&b>=s.hulls[1].firstBay;
+      const d=def.hulls.length>1?(second?Math.abs(m[0]):Math.abs(m[0]-600)):Math.abs(m[0]-src[0]);
+      return (def.hulls.length>1?1+d/190:d/330+.12)+r()*1.6+(def===undefined?0:0);
+    });
+    this.scorch=new Float32Array(s.N);
+    this.seed=this.dark.map(()=>r()*50);
+    this.flashes=null;
+  }
+  list(){
+    const g=this.run.gas;
+    if(g)return g.flash;
+    if(this.flashes)return this.flashes;
+    if(this.def.name==='Reactor blast')return this.flashes=[{time:.02,at:this.def.source,energy:6e13},{time:2.9,at:[-370,0,0],energy:2.4e13},{time:5.2,at:[310,0,0],energy:3e13}];
+    return this.flashes=[];
+  }
+  lights(t,fires,power){
+    const {s}=this;
+    fires.forEach(f=>f.set(0,0,0,0));
+    const all=[];
+    for(const f of this.list()){
+      const a=t-f.time;if(a<0)continue;
+      const k=Math.cbrt(f.energy/6e13),I=(260*Math.exp(-a/.22)+70*Math.exp(-a/1.5)+13*Math.exp(-a/5.5))*k*(.86+.14*Math.sin(a*31+f.time*9)*Math.sin(a*13));
+      all.push([I,f.at]);
+    }
+    const hit=this.hit(t);if(hit)all.push(hit);
+    all.sort((a,b)=>b[0]-a[0]);
+    all.slice(0,4).forEach(([I,p],i)=>fires[i].set(p[0],p[1],p[2],I));
+    for(let b=0;b<s.bays&&b<40;b++){
+      const a=t-this.dark[b],w=this.seed[b];
+      power[b]=t<0?1:a>0?0:a>-.9?(Math.sin(t*47+w)*Math.sin(t*23+w*2)>.1?.85:.12):1;
+    }
+    this.flash=all.length?all[0][0]:0;
+  }
+  hit(t){
+    if(this.def.name==='Broken back'&&t>0&&t<4)return [150*Math.exp(-t/.25)+14*Math.exp(-t/1.3),this.def.source.map((v,i)=>i?v*1.25:v)];
+    const p=this.run.sim?.hitAt??this.run.hitAt,h=this.run.sim?.firstHit??this.run.contact;
+    if(this.def.hulls.length>1&&p&&t>h){const a=t-h;return [(26*Math.exp(-a/3.5))*(.6+.4*Math.sin(t*37)*Math.sin(t*61)),p];}
+    return null;
+  }
+  soot(t){
+    const {s,scorch}=this,R=this.def.name==='Reactor blast'?165:this.def.name==='Broken back'?70:0;
+    if(!R)return scorch;
+    const fl=this.list().slice(0,6);
+    for(let i=0;i<s.N;i++){
+      let v=0;
+      for(const f of fl){
+        const a=t-f.time;if(a<=0)continue;
+        const k=R*Math.cbrt(f.energy/6e13),d2=(s.rest[i*3]-f.at[0])**2+(s.rest[i*3+1]-f.at[1])**2+(s.rest[i*3+2]-f.at[2])**2;
+        v=Math.max(v,Math.exp(-d2/(k*k))*smooth(a,0,1.4));
+      }
+      if(R===70&&t>0){const p=this.def.source;v=Math.exp(-((s.rest[i*3]-p[0])**2+(s.rest[i*3+1]-p[1])**2+(s.rest[i*3+2]-p[2])**2)/5200)*smooth(t,0,.5);}
+      scorch[i]=v;
+    }
+    return scorch;
+  }
+}
