@@ -59,7 +59,7 @@ class View{
   constructor(tech){
     this.tech=tech;const def=this.def=scenarios[state.scene],{s,geometry,wave}=hullFor(def);
     this.s=s;this.wave=wave;
-    const p=params();
+    const p=params();this.load=JSON.stringify(p);
     this.run=tech==='live'?new LiveRun(s,def,p):tech==='baked'?new BakedRun(s,def,p):new ChunkRun(s,def,{...p,bent:tech==='bent'});
     const cap=this.run.sim?this.run.sim.cap:this.run.N;
     this.skin=new Skin(s,cap);this.model=new Model(geometry,this.skin,s);
@@ -166,12 +166,20 @@ class View{
   }
   dispose(){this.model.dispose();for(const l of this.effects.layers){l.m.geometry.dispose();l.m.material.dispose();}}
 }
-function rebuild(){
-  views.forEach(v=>v.dispose());
-  views=[state.tech,...(state.compare?[state.other]:[])].map(t=>new View(t));
+function rebuild(keep=[]){
+  views.forEach(v=>keep.includes(v)||v.dispose());
+  views=[state.tech,...(state.compare?[state.other]:[])].map(t=>keep.find(v=>v.tech===t)??new View(t));
   stage.u.uWave.value=views[0].wave;layout();
+  if(!stage.lost)$('note').hidden=true;
 }
-function restart(){goal=null;if(fewer){tier=fewer;fewer=null;for(const k in costs)delete costs[k];}state.t=scenarios[state.scene].pace[0][0];state.playing=true;shake=0;rebuild();sync();}
+// Other techniques, same moment. What is already on screen stays untouched,
+// and only the new hull has to be solved up to it.
+function retake(){
+  state.t=goal??=state.t;kept=true;
+  const used=[state.tech,...(state.compare?[state.other]:[])],now=JSON.stringify(params());
+  rebuild(views.filter(v=>used.includes(v.tech)&&v.load===now));sync();
+}
+function restart(){goal=null;kept=false;if(fewer){tier=fewer;fewer=null;for(const k in costs)delete costs[k];}state.t=scenarios[state.scene].pace[0][0];state.playing=true;shake=0;rebuild();sync();}
 let pending=0;
 function later(){clearTimeout(pending);pending=setTimeout(restart,180);}
 
@@ -269,7 +277,7 @@ function aim(t,dt,v){
   cam.lookAt(at);void t;
 }
 
-let last=0,frames=0,since=0,fps=0,slow=0,scale=1,fewer=null,goal=null;
+let last=0,frames=0,since=0,fps=0,slow=0,scale=1,fewer=null,goal=null,kept=false;
 function frame(now){
   const dt=Math.min(.1,(now-last)/1000||.016);last=now;
   if(!stage.lost)draw(dt);
@@ -282,7 +290,7 @@ function draw(dt){
   for(const v of views)if(v.run.bake&&v.run.ready<1){
     // Bake in slices so the page stays alive.
     const done=v.run.bake(test?1e9:24);failure(`Baking ${Math.round(v.run.ready*100)} %`);
-    if(!done){return;}
+    if(!done){if(kept)continue;return;}
     $('note').hidden=true;
   }
   let step=state.playing?dt*pace(state.t)*speed():0;
@@ -290,24 +298,32 @@ function draw(dt){
   // A slow machine gets slow motion, never a spiral of missed steps.
   let limit=test?Infinity:14;
   // Someone moved the timeline: solve towards that moment, a slice at a time.
-  if(goal!==null){t=goal;limit=48;}
-  for(const v of views){const got=v.to(t,limit);if(got<t)t=got;}
-  if(views.length>1&&views[0].run.t!==views[1].run.t)for(const v of views)if(v.run.t>t)v.to(t,limit);
+  if(goal!==null&&!kept){t=goal;limit=48;}
+  // Changed comparison: the new hull catches up in steps like those of playback,
+  // so that sparks and gas are as many and as old as if it had been there.
+  if(kept){
+    const T0=performance.now(),late=()=>views.filter(v=>v.run.t<goal&&(v.run.ready??1)>=1);
+    t=goal;shake=0;
+    for(const v of views)if(v.seen<-8)v.to(def.pace[0][0]);else if(v.run.t>goal)v.to(goal);
+    for(let l=late();l.length&&(test||performance.now()-T0<30);l=late())
+      for(const v of l)v.to(Math.min(goal,v.run.t+clamp(pace(v.run.t)/60,1/240,1/30)));
+  }else for(const v of views){const got=v.to(t,limit);if(got<t)t=got;}
+  if(!kept&&views.length>1&&views[0].run.t!==views[1].run.t)for(const v of views)if(v.run.t>t)v.to(t,limit);
   if(goal!==null){
-    const there=t>=goal-1e-6;if(there)goal=null;
-    $('note').hidden=there;if(!there)$('note').textContent=`Solving to ${(goal*metres()/1200).toFixed(1)} s`;
+    const there=views.every(v=>v.run.t>=goal-1e-6);if(there){goal=null;kept=false;}
+    $('note').hidden=there;if(!there&&views.every(v=>(v.run.ready??1)>=1))$('note').textContent=`Solving to ${(goal*metres()/1200).toFixed(1)} s`;
   }
   state.t=t;
   const box=views[0].run,k=orbit.target;let far=300;const go=views[0].off??views[0].drift();
   for(let i=0;i<box.N;i+=7){const d=Math.hypot(box.x[i*3]-k.x-go[0],box.x[i*3+1]-k.y-go[1],box.x[i*3+2]-k.z-go[2]);if(d>far)far=d;}
   far=Math.min(far+40,1500);
-  stage.u.uTime.value=t;stage.u.uStressView.value=state.stress?1:0;
+  stage.u.uStressView.value=state.stress?1:0;
   stage.u.uDetail.value=clamp(metres()/1200,.35,5);
   stage.u.uStreak.value=.05;
-  const flash=Math.max(...views.map(v=>v.story.flash));
+  const flash=Math.max(0,...views.filter(v=>!kept||v.run.t===t).map(v=>v.story.flash??0));
   exposure+=((state.stress?1.1:1.06/(1+flash*.0035))-exposure)*(1-Math.exp(-dt*7));
   for(const v of views){
-    aim(t,dt/views.length,v);
+    stage.u.uTime.value=v.run.t;aim(t,dt/views.length,v);
     const a=performance.now();
     stage.begin(v.tech);stage.render(v,{focus:k.clone().add(new Vector3(...v.off)),radius:far,exposure});stage.end();
     tally(v.tech,{solve:v.run.cost,skin:v.skinCost,draw:performance.now()-a});
@@ -319,7 +335,7 @@ function draw(dt){
 }
 function tally(tech,m){
   // Only count frames after the damage starts.
-  if(state.t<.1||!state.playing)return;
+  if(state.t<.1||!state.playing||goal!==null)return;
   const c=costs[state.scene+tech]??={};
   for(const k in m){const l=c[k]??=[];l.push(m[k]);if(l.length>240)l.shift();}
 }
@@ -328,7 +344,7 @@ function meter(){
   $('fps').textContent=Math.round(fps)+' fps';
   // Too many pixels for this graphics card? Draw fewer.
   const g=middle(costs[state.scene+state.tech]?.gpu?.slice(-30));
-  slow=state.quality==='auto'&&state.playing&&!document.hidden&&(fps<42||g>17)&&fps>4?slow+1:0;
+  slow=state.quality==='auto'&&state.playing&&goal===null&&!document.hidden&&(fps<42||g>17)&&fps>4?slow+1:0;
   // Too many plates for this processor? The next replay gets fewer.
   const c=costs[state.scene+state.tech],cpu=(middle(c?.solve?.slice(-60))??0)+(middle(c?.skin?.slice(-60))??0);
   if(state.quality==='auto'&&!fewer&&c?.solve?.length>60&&cpu>13&&tier!=='low')fewer=tier==='high'?'medium':'low';
@@ -379,16 +395,16 @@ function wire(){
     const d={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];if(!d)return;
     e.preventDefault();const l=[...$(g).querySelectorAll('button')],b=l[(l.indexOf(document.activeElement)+d+l.length)%l.length];b.focus();b.click();
   });
-  $('compare').onchange=e=>{state.compare=e.target.checked;if(state.other===state.tech)state.other=state.tech==='rigid'?'live':'rigid';restart();};
-  $('other').onchange=e=>{state.other=e.target.value;if(state.other===state.tech)state.tech=Object.keys(techniques).find(k=>k!==state.other);state.compare=true;restart();};
+  $('compare').onchange=e=>{state.compare=e.target.checked;if(state.other===state.tech)state.other=state.tech==='rigid'?'live':'rigid';retake();};
+  $('other').onchange=e=>{state.other=e.target.value;if(state.other===state.tech)state.tech=Object.keys(techniques).find(k=>k!==state.other);state.compare=true;retake();};
   for(const k of ['size','speed'])$(k).oninput=e=>{state[k]=+e.target.value;if(k==='speed'&&Math.abs(state.speed-60)<3)state.speed=60;sync();};
   for(const k of ['strength','ductility','energy'])$(k).oninput=e=>{state[k]=+e.target.value;sync();later();};
   $('stress').onchange=e=>{state.stress=e.target.checked;sync();};
   $('quality').onchange=e=>{state.quality=e.target.value;choose();for(const k in costs)delete costs[k];restart();};
   document.querySelectorAll('#pace button').forEach(b=>b.onclick=()=>{state.pace=b.dataset.pace;sync();});
-  const toggle=()=>{if(!state.playing&&state.t>=scenarios[state.scene].end-.01){restart();return;}state.playing=!state.playing;if(goal!==null){goal=null;$('note').hidden=true;}sync();};
+  const toggle=()=>{if(!state.playing&&state.t>=scenarios[state.scene].end-.01){restart();return;}state.playing=!state.playing;if(goal!==null&&!kept){goal=null;$('note').hidden=true;}sync();};
   $('play').onclick=toggle;$('again').onclick=restart;
-  $('time').oninput=e=>{const d=scenarios[state.scene];state.playing=false;goal=d.pace[0][0]+e.target.value/1000*(d.end-d.pace[0][0]);sync();};
+  $('time').oninput=e=>{const d=scenarios[state.scene];state.playing=false;kept=false;goal=d.pace[0][0]+e.target.value/1000*(d.end-d.pace[0][0]);sync();};
   $('more').onclick=()=>{const o=document.body.classList.toggle('open');$('more').setAttribute('aria-expanded',o);layout();};
   $('measure').onclick=measure;$('home').onclick=controls;
   addEventListener('keydown',e=>{
@@ -419,7 +435,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart();
-  window.lab={state,stage,costs,scenarios,get views(){return views;},restart,controls,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},restart,controls,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   if(!test)requestAnimationFrame(frame);

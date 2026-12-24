@@ -7,6 +7,7 @@ A visual testbed, kept apart from Armada on purpose. **Never change the Armada r
 - Everything is solved for a 1,200 m hull. Other lengths only stretch time (and texture detail), because speeds and strains stay the same.
 - Effective sound speed is 2,400 m/s and the step 1/240 s. With 5,000 m/s nothing tore below 4e13 J and it cost twice as much.
 - A plate already free on two sides rarely splits again (`loose` in `src/sim.js`). Without it every wreck ends as confetti.
+- Changing the comparison (*Compare with* or its list) keeps the moment, and pause or play. Replay, a new scene, technique or load starts over.
 - The page has no network calls and no trackers.
 
 ## Facts that are easy to miss
@@ -15,12 +16,14 @@ A visual testbed, kept apart from Armada on purpose. **Never change the Armada r
 - The inside of a bay is drawn only when that bay or a neighbour has an open seam. Views share the geometry, so `Model.show` sets the groups just before drawing.
 - The camera frames the whole hull by itself (`View.frame`) and follows the wreck. Set `lab.orbit.raw=true` in a script to place it by hand.
 - Effects are births with a start time, so the clock can run backwards. Never step them.
+- `retake` keeps the views already on screen and solves only the new one up to `goal` (`kept`). Until it arrives the two views have different times, so `uTime` is set per view.
+- The new view must catch up in steps like those of playback (`pace`). Puffs live in a ring that overwrites the oldest: coarser steps give fewer births, and fireballs that should be gone stay.
 - Rigid sections copies Armada's formula from December 2026, read by hand. It does not follow later changes there.
 - GPU times on a laptop swing with clock speed and other load. Measure one run at a time and repeat.
 
 ## Checks
 - `npm test`: whole at rest, mass, momentum, same result twice, playback, no hull through itself.
-- `python3 -m http.server 8788 -d docs`, then `uv run --with playwright python tools/…`: `ui.py` walks the controls on phone and desktop, `live.py --measure` measures, `shot.py` takes stills, `passes.py` shows what the GPU spends time on.
+- `python3 -m http.server 8788 -d docs`, then `uv run --with playwright python tools/…`: `ui.py` walks the controls on phone and desktop and changes the comparison in a paused moment (its parts `walk desk long phone side` can run side by side), `live.py --measure` measures, `shot.py` takes stills, `passes.py` shows what the GPU spends time on.
 - `tools/play.py` plays every scene to its end like a visitor. Always run it before publishing: a crash at 5 s once slipped past stills and short runs.
 - `tools/look.sh` makes a sheet of ten standard stills. Look at it after every change to picture or solver.
 
