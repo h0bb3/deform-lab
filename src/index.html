@@ -26,7 +26,7 @@
   </section>
   <section>
     <h2>Cost per frame</h2>
-    <table id="costs"><thead><tr><th scope="col">Technique</th><th scope="col">Solve</th><th scope="col">Skin</th><th scope="col">GPU</th></tr></thead><tbody></tbody></table>
+    <table id="costs"><thead><tr><th scope="col">Technique</th><th scope="col">fps</th><th scope="col">Solve</th><th scope="col">Skin</th><th scope="col">GPU</th></tr></thead><tbody></tbody></table>
     <p id="fine"></p>
     <button id="measure" type="button">Measure all four</button>
   </section>
@@ -41,7 +41,9 @@
     <h2>View</h2>
     <div class="slide"><label for="speed">Time scale</label><output id="speedOut"></output><input id="speed" type="range" min="0" max="100" value="60"></div>
     <label class="check"><input type="checkbox" id="stress"><span>Show strain</span></label>
+    <p id="legend" hidden><i class="press"></i>pressed <i class="pull"></i>stretched <i class="torn"></i>torn</p>
     <div class="row"><label for="quality">Detail</label><select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
+    <button id="home" type="button">Reset camera</button>
   </section>
 </aside>
 <footer>

@@ -19,6 +19,7 @@ with sync_playwright() as pw:
     if o.set:p.evaluate("s=>{Object.assign(lab.state,JSON.parse(s));lab.rebuild()}",o.set)
     for k in('yaw','pitch','dist'):
         if getattr(o,k):p.evaluate("([k,v])=>{lab.orbit[k]=v}",[k,float(getattr(o,k))])
+    if o.target or o.dist:p.evaluate('lab.orbit.raw=true')
     if o.target:p.evaluate("v=>lab.orbit.target.set(...v)",list(map(float,o.target.split(','))))
     for t in map(float,o.times.split(',')):
         p.evaluate("t=>lab.seek(t)",t)

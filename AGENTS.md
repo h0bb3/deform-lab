@@ -13,13 +13,15 @@ A visual testbed, kept apart from Armada on purpose. **Never change the Armada r
 - Every node is a bone with an affine map. Vertices blend the four corners of their own plate, so a triangle never spans a tear.
 - Both sides of a tear use the same `jag()` on the rest position, so the torn lines fit. Change one side and gaps appear.
 - The inside of a bay is drawn only when that bay or a neighbour has an open seam. Views share the geometry, so `Model.show` sets the groups just before drawing.
+- The camera frames the whole hull by itself (`View.frame`) and follows the wreck. Set `lab.orbit.raw=true` in a script to place it by hand.
 - Effects are births with a start time, so the clock can run backwards. Never step them.
 - Rigid sections copies Armada's formula from December 2026, read by hand. It does not follow later changes there.
 - GPU times on a laptop swing with clock speed and other load. Measure one run at a time and repeat.
 
 ## Checks
-- `npm test`: whole at rest, mass, momentum, same result twice, playback.
+- `npm test`: whole at rest, mass, momentum, same result twice, playback, no hull through itself.
 - `python3 -m http.server 8788 -d docs`, then `uv run --with playwright python tools/…`: `ui.py` walks the controls on phone and desktop, `live.py --measure` measures, `shot.py` takes stills, `passes.py` shows what the GPU spends time on.
+- `tools/play.py` plays every scene to its end like a visitor. Always run it before publishing: a crash at 5 s once slipped past stills and short runs.
 - `tools/look.sh` makes a sheet of ten standard stills. Look at it after every change to picture or solver.
 
 ## Publishing

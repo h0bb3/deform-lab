@@ -50,7 +50,8 @@ export class Gas{
   ignite(bay,at,energy,time){
     // Pressure from energy density, with gamma 1.4.
     this.p[bay]+=energy*.4/Math.max(1e5,Math.abs(this.volume[bay]));
-    if(time<this.lit[bay]){this.lit[bay]=time;this.from[bay]=[...at];this.flash.push({time,bay,at:[...at],energy});}
+    this.flash.push({time,bay,at:[...at],energy});
+    if(time<this.lit[bay]){this.lit[bay]=time;this.from[bay]=[...at];}
   }
   charge(bay,energy,time){(this.later??=[]).push({bay,energy,time});}
   open(i){
@@ -67,7 +68,7 @@ export class Gas{
   apply(sim,h){
     const {s,q,x,f}=sim,t=sim.time,p=this.p;
     if(this.later)for(const c of this.later)if(!c.done&&t>=c.time){
-      c.done=true;const m=this.middle[c.bay];this.ignite(c.bay,m,c.energy,t);
+      c.done=true;const m=this.middle[c.bay];this.ignite(c.bay,m.slice(0,3),c.energy,t);
     }
     if(this.count++%8===0){
       this.leak.fill(0);
@@ -78,9 +79,11 @@ export class Gas{
       this.wallGone.fill(0);
       for(const i of this.walls)this.wallGone[s.bay[i]]+=this.open(i)>.12?1:0;
     }
+    // Has the front in room b crossed to the wall between b and c yet?
+    const there=(b,c)=>this.lit[b]<t&&front*(t-this.lit[b])>=Math.abs((this.middle[b][0]+this.middle[c][0])/2-this.from[b][0]);
     for(let b=0;b<p.length;b++){
       p[b]*=Math.exp(-h*(.12+this.leak[b]*jet/Math.max(1e5,this.volume[b])));
-      if(b+1<p.length&&this.sameHull(b)){
+      if(b+1<p.length&&this.sameHull(b)&&there(p[b]>p[b+1]?b:b+1,p[b]>p[b+1]?b+1:b)){
         const hole=.012+(this.wallTotal[b+1]?this.wallGone[b+1]/this.wallTotal[b+1]:0);
         const area=1.8e4*Math.min(1,hole*1.6),flow=(p[b]-p[b+1])*area*700*h/Math.max(this.volume[b],1e5);
         const limit=clamp(flow,-p[b+1]*.4,p[b]*.4);
@@ -114,7 +117,7 @@ export class Gas{
       push(i,p[b]*hit*left*left*this.sign[i]*Math.min(1,r/12));
     }
     for(const i of this.walls){
-      const b=s.bay[i],d=(p[b-1]??0)*(this.lit[b-1]<t?1:0)-p[b]*(this.lit[b]<t?1:0);
+      const b=s.bay[i],d=b?p[b-1]*there(b-1,b)-p[b]*there(b,b-1):0;
       if(Math.abs(d)<2e4)continue;
       const left=1-this.open(i);
       push(i,d*left*left*(s.normal[i*3]>0?1:-1));

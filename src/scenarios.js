@@ -10,13 +10,16 @@ const turn=(yaw,pitch=0)=>{const c=Math.cos(yaw),s=Math.sin(yaw),k=Math.cos(pitc
 // Straight in from a point on the skin.
 export const inward=([,y,z])=>{const l=Math.hypot(y,z)||1;return [0,-y/l,-z/l];};
 
+// Contact radius of a node: wide enough that no other node slips between.
+const reachOf=(s,hulls=1)=>Math.min(31,Math.max(20,26*Math.sqrt(4181/Math.max(1200,s.N/hulls))));
+
 export const scenarios={
   reactor:{
     name:'Reactor blast',short:'Blast',movable:true,
     line:'The reactor bursts amidships. Gas runs from room to room, the skin swells between its frames, then splits and vents.',
     hulls:[{design:'ship'}],source:[-95,4,6],
     end:15,camera:{yaw:.56,pitch:.17,dist:1290,target:[-20,0,0]},
-    pace:[[-1.6,1],[-.1,1],[.05,.3],[1.1,.34],[3,.62],[7,1]],
+    pace:[[-1.6,1],[-.1,1],[.02,.15],[.45,.2],[1.3,.42],[3,.62],[7,1]],
     // Bent sections: where each one goes. c: its centre. Metres a second and
     // radians a second, picked by hand instead of solved.
     glide(c,r){
@@ -53,6 +56,8 @@ export const scenarios={
         if(w>sim.m[i]*.01){list.push([i,w]);sum+=w;}
       }
       sim.fields.push(a=>{
+        // The halves swing round and meet again. Contact costs, so not before.
+        if(a.time>2.5&&!a.touch)a.touch=reachOf(s);
         if(a.time>long)return;
         const k=push/long/sum*1.5708*Math.sin(a.time/long*3.1416);
         for(const [i,w] of list){a.f[i*3+1]+=w*k*in_[1];a.f[i*3+2]+=w*k*in_[2];}
@@ -90,17 +95,16 @@ export const scenarios={
   },
   collision:{
     name:'Slow collision',short:'Ram',
-    line:'Four million tonnes meet the station spine at 110 m/s. Nothing bounces: the bow crumples, plates fold up and the two grind together.',
+    line:'A ship of four million tonnes drifts into a station. The bow crumples, plates fold up and the two grind together.',
     hulls:[
-      {design:'ship',at:[-640,-14,24],yaw:0,v:[62,0,0]},
-      {design:'spine',at:[118,0,-60],yaw:1.36,pitch:.05,v:[-48,0,0]},
+      {design:'ship',at:[-655,-14,24],yaw:0,v:[62,0,0]},
+      {design:'spine',at:[118,0,-140],yaw:1.36,pitch:.05,v:[-48,0,0]},
     ],
-    source:[20,0,0],end:17,camera:{yaw:.42,pitch:.36,dist:1240,target:[-150,0,20]},
+    source:[20,0,0],end:17,camera:{yaw:.30,pitch:.78,dist:1300,target:[-120,0,-20]},
     pace:[[-1.2,1],[.2,1],[.8,.5],[4,.62],[8,1]],
     build(sim){
       sim.glow=.42;
-      sim.touch=26*Math.sqrt(4181/Math.max(1200,sim.s.N/2));
-      sim.touch=Math.min(31,Math.max(20,sim.touch));
+      sim.touch=reachOf(sim.s,2);
       return null;
     },
   },

@@ -5,6 +5,7 @@ import {Sim} from '../src/sim.js';
 import {Skin} from '../src/skin.js';
 import {LiveRun,BakedRun} from '../src/runs.js';
 import {ChunkRun} from '../src/chunks.js';
+import {Effects} from '../src/fx.js';
 import {scenarios} from '../src/scenarios.js';
 
 const hull=def=>merge((def?.hulls??[{design:'ship'}]).map(h=>buildHull({design:h.design,tier:'low'})));
@@ -59,4 +60,22 @@ for(const name in scenarios)for(const bent of [false,true])test(`${bent?'bent':'
   for(const t of [-1,0,.5,2,6]){run.to(t);assert.ok(finite(run),`t=${t}`);skin.pose({x:run.x,q:run.q,N:run.N,origin:run.origin,heat:run.heat});}
   assert.ok(skin.opened.length>10);
   for(const v of skin.nodes)if(!Number.isFinite(v))assert.fail('bone is not a number');
+});
+
+test('every effect fills its slot, through the late charges too',()=>{
+  const def=scenarios.reactor,run=new LiveRun(hull(def),def,plain),fx=new Effects({},{sparks:300,plates:60,puffs:80});
+  run.to(6);assert.ok(run.gas.flash.filter(f=>f.time>2.5).length>=2);
+  for(const f of run.gas.flash){assert.equal(f.at.length,3);fx.blast(f.at,[0,0,0],f.time,f.energy);}
+  assert.throws(()=>fx.spark([0,0,0,9],[0,0,0],1,1,1));
+});
+test('a broken hull does not pass through itself',()=>{
+  const def=scenarios.strike,s=hull(def),run=new LiveRun(s,def,plain);
+  for(const t of [10,12,14]){
+    run.to(t);let close=0;const x=run.sim.x,o=run.sim.origin,X=i=>s.rest[o[i]*3];
+    for(let i=0;i<run.N;i++)if(X(i)<-250)for(let j=0;j<run.N;j++)if(X(j)>150&&Math.hypot(x[i*3]-x[j*3],x[i*3+1]-x[j*3+1],x[i*3+2]-x[j*3+2])<12)close++;
+    assert.ok(close<12,`${close} points inside each other at ${t} s`);
+  }
+});
+test('going back brings the old tear count back',()=>{
+  const def=scenarios.strike,run=new LiveRun(hull(def),def,plain);run.to(3);const n=run.tears;run.to(-1);assert.equal(run.tears,0);run.to(3);assert.equal(run.tears,n);
 });

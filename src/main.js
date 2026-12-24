@@ -6,7 +6,7 @@ import {Skin} from './skin.js';
 import {buildMesh} from './hullmesh.js';
 import {Stage,Model} from './stage.js';
 import {Effects} from './fx.js';
-import {scenarios,inward} from './scenarios.js';
+import {scenarios,inward,place} from './scenarios.js';
 import {LiveRun,BakedRun,Story} from './runs.js';
 import {ChunkRun} from './chunks.js';
 import {clamp,mix,smooth} from './util.js';
@@ -68,7 +68,10 @@ class View{
     this.solids=new Scene();this.solids.add(this.effects.sparks.m,this.effects.plates.m);
     this.gas=new Scene();this.gas.add(this.effects.puffs.m);
     this.shown=0;this.seen=-9;this.before=new Float64Array(cap*3);this.rect=[0,0,1,1];
-    this.bayOpen=new Float32Array(s.bays);
+    this.bayOpen=new Float32Array(s.bays);this.run.to(-1);this.spread();
+    // A few hundred points of the hulls at the moment it starts, to frame them.
+    const x=Float64Array.from(s.rest);place(def,s,1,x);this.points=[];
+    for(let i=0;i<s.N;i+=11)this.points.push(new Vector3(x[i*3],x[i*3+1],x[i*3+2]));
   }
   reset(){this.effects.clear();this.skin.reset();this.shown=0;this.seen=-9;this.bayOpen.fill(0);}
   to(t,limit){
@@ -128,6 +131,34 @@ class View{
     for(let i=0;i<run.N*3;i++)before[i]=x[i];
     this.count=run.N;this.seen=t;
   }
+  // How far the wreck as a whole has moved. The camera goes with it.
+  drift(){
+    const {run,s}=this,x=run.x,sum=[0,0,0];let n=0;
+    for(let i=0;i<s.N;i+=5){n++;for(let c=0;c<3;c++)sum[c]+=x[i*3+c];}
+    for(let c=0;c<3;c++)sum[c]/=n;
+    this.home??=sum;return sum.map((v,c)=>v-this.home[c]);
+  }
+  // Distance and shift that put every point inside the picture.
+  frame(cam){
+    const c=this.def.camera,[,,w,h]=this.rect,key=w+'x'+h;
+    if(this.fitted===key)return;this.fitted=key;
+    const T=Math.tan(cam.fov*Math.PI/360),A=w/h,back=new Vector3(Math.sin(c.yaw)*Math.cos(c.pitch),Math.sin(c.pitch),Math.cos(c.yaw)*Math.cos(c.pitch));
+    const right=new Vector3(0,1,0).cross(back).normalize(),up=back.clone().cross(right),at=new Vector3(...c.target),p=new Vector3();
+    const W=this.def.hulls.length>1?1.06:.9,H=.72;let d=900;
+    for(let n=0;n<14;n++){
+      let l=9,r=-9,b=9,t=-9;
+      for(const q of this.points){p.copy(q).sub(at);const z=Math.max(50,d-p.dot(back)),X=p.dot(right)/z/T/A,Y=p.dot(up)/z/T;l=Math.min(l,X);r=Math.max(r,X);b=Math.min(b,Y);t=Math.max(t,Y);}
+      at.addScaledVector(right,(l+r)/2*T*A*d).addScaledVector(up,(b+t)/2*T*d);
+      d*=1+(Math.max((r-l)/2/W,(t-b)/2/H)-1)*.8;
+    }
+    this.base={scale:d/c.dist,shift:at.sub(new Vector3(...c.target))};
+  }
+  // How much wider the wreck has become than the hull was.
+  spread(){
+    const {run,s}=this,x=run.x,go=this.drift();let a=0;
+    for(let i=0;i<s.N;i+=5)for(let c=0;c<3;c++)a+=(x[i*3+c]-go[c]-this.home[c])**2;
+    a=Math.sqrt(a);this.wide??=a;return a/this.wide;
+  }
   rub(r){
     const list=this.run.sim?.pairs;
     if(!list?.length)return this.run.hitAt?this.run.hitAt.map(v=>v+r.range(-40,40)):null;
@@ -140,7 +171,7 @@ function rebuild(){
   views=[state.tech,...(state.compare?[state.other]:[])].map(t=>new View(t));
   stage.u.uWave.value=views[0].wave;layout();
 }
-function restart(){if(fewer){tier=fewer;fewer=null;for(const k in costs)delete costs[k];}state.t=scenarios[state.scene].pace[0][0];state.playing=true;shake=0;rebuild();sync();}
+function restart(){goal=null;if(fewer){tier=fewer;fewer=null;for(const k in costs)delete costs[k];}state.t=scenarios[state.scene].pace[0][0];state.playing=true;shake=0;rebuild();sync();}
 let pending=0;
 function later(){clearTimeout(pending);pending=setTimeout(restart,180);}
 
@@ -202,13 +233,14 @@ view.addEventListener('pointerup',e=>{
 function strikeAt(cx,cy){
   const def=scenarios[state.scene];if(!def.movable)return;
   const X=cx*stage.dpr,Y=(innerHeight-cy)*stage.dpr,v=views.find(v=>X>=v.rect[0]&&X<v.rect[0]+v.rect[2]&&Y>=v.rect[1]&&Y<v.rect[1]+v.rect[3]);if(!v)return;
-  aim(0,0,v.rect);const cam=stage.camera,p=new Vector3();
+  aim(0,0,v);const cam=stage.camera,p=new Vector3();
   cam.aspect=v.rect[2]/v.rect[3];cam.updateProjectionMatrix();cam.updateMatrixWorld();
   const mx=(X-v.rect[0])/v.rect[2]*2-1,my=(Y-v.rect[1])/v.rect[3]*2-1;
   let best=null,score=.004;
-  // The nearest shell plate under the pointer, on the hull as it was whole.
+  // The nearest shell plate under the pointer, where it is now.
+  const X3=v.run.x,q=v.run.q;
   for(let i=0;i<v.s.Q;i++)if(v.s.kind[i]===0){
-    p.set(v.s.centre[i*3],v.s.centre[i*3+1],v.s.centre[i*3+2]);const far=p.distanceTo(cam.position);p.project(cam);
+    p.set(0,0,0);for(let j=0;j<4;j++){const n=q[i*4+j]*3;p.x+=X3[n]/4;p.y+=X3[n+1]/4;p.z+=X3[n+2]/4;}const far=p.distanceTo(cam.position);p.project(cam);
     const d=(p.x-mx)**2*cam.aspect**2+(p.y-my)**2,k=d+far*1e-6;
     if(d<.004&&k<score){score=k;best=i;}
   }
@@ -217,24 +249,31 @@ function strikeAt(cx,cy){
   def.source=def.short==='Blast'?[c[0],c[1]*.3,c[2]*.3]:c;
   restart();
 }
-function aim(t,dt,rect){
+function aim(t,dt,v){
+  const go=v.drift(),raw=orbit.raw;
   const o=orbit,cam=stage.camera;
   if(!o.held&&state.pace==='cinematic'&&state.playing)o.idle+=dt;
   // The untouched camera drifts round the wreck and comes a little closer.
-  const drift=o.idle*.021,close=1-.16*smooth(o.idle,0,16);
-  const wide=rect[2]/rect[3],fit=Math.max(1,1.3/wide);
-  const yaw=o.yaw+drift,pitch=o.pitch,d=o.dist*close*Math.min(fit,2.15);
+  const drift=o.idle*.021,close=1-.08*smooth(o.idle,0,16);
+  v.frame(cam);
+  // Both cameras step back together when pieces fly apart.
+  const apart=o.held?o.apart??1:o.apart=clamp(Math.max(...views.map(v=>v.spread())),1,1.5);
+  const yaw=o.yaw+drift,pitch=o.pitch,d=raw?o.dist:o.dist*close*v.base.scale*apart;
   shake*=Math.exp(-dt*1.6);
   const s=state.pace==='cinematic'&&!matchMedia('(prefers-reduced-motion:reduce)').matches?shake*shake*7:0,n=performance.now()*.001;
   cam.position.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(d).add(o.target);
-  const at=o.target.clone();at.x+=Math.sin(n*31)*s;at.y+=Math.sin(n*37+1)*s;
+  const at=o.target.clone();
+  const off=raw?go:[v.base.shift.x+go[0],v.base.shift.y+go[1],v.base.shift.z+go[2]];v.off=off;
+  for(const p of [cam.position,at]){p.x+=off[0];p.y+=off[1];p.z+=off[2];}
+  at.x+=Math.sin(n*31)*s;at.y+=Math.sin(n*37+1)*s;
   cam.lookAt(at);void t;
 }
 
-let last=0,frames=0,since=0,fps=0,slow=0,scale=1,fewer=null;
+let last=0,frames=0,since=0,fps=0,slow=0,scale=1,fewer=null,goal=null;
 function frame(now){
   const dt=Math.min(.1,(now-last)/1000||.016);last=now;
   if(!stage.lost)draw(dt);
+  if(views.length===1&&!state.compare&&dt<.1)tally(views[0].tech,{fps:1/dt});
   frames++;if(now-since>500){fps=frames*1000/(now-since);frames=0;since=now;meter();}
   requestAnimationFrame(frame);
 }
@@ -249,12 +288,18 @@ function draw(dt){
   let step=state.playing?dt*pace(state.t)*speed():0;
   let t=Math.min(def.end,state.t+step);
   // A slow machine gets slow motion, never a spiral of missed steps.
-  const limit=dragging||test?Infinity:14;
+  let limit=test?Infinity:14;
+  // Someone moved the timeline: solve towards that moment, a slice at a time.
+  if(goal!==null){t=goal;limit=48;}
   for(const v of views){const got=v.to(t,limit);if(got<t)t=got;}
   if(views.length>1&&views[0].run.t!==views[1].run.t)for(const v of views)if(v.run.t>t)v.to(t,limit);
+  if(goal!==null){
+    const there=t>=goal-1e-6;if(there)goal=null;
+    $('note').hidden=there;if(!there)$('note').textContent=`Solving to ${(goal*metres()/1200).toFixed(1)} s`;
+  }
   state.t=t;
-  const box=views[0].run,k=orbit.target;let far=300;
-  for(let i=0;i<box.N;i+=7){const d=Math.hypot(box.x[i*3]-k.x,box.x[i*3+1]-k.y,box.x[i*3+2]-k.z);if(d>far)far=d;}
+  const box=views[0].run,k=orbit.target;let far=300;const go=views[0].off??views[0].drift();
+  for(let i=0;i<box.N;i+=7){const d=Math.hypot(box.x[i*3]-k.x-go[0],box.x[i*3+1]-k.y-go[1],box.x[i*3+2]-k.z-go[2]);if(d>far)far=d;}
   far=Math.min(far+40,1500);
   stage.u.uTime.value=t;stage.u.uStressView.value=state.stress?1:0;
   stage.u.uDetail.value=clamp(metres()/1200,.35,5);
@@ -262,14 +307,14 @@ function draw(dt){
   const flash=Math.max(...views.map(v=>v.story.flash));
   exposure+=((state.stress?1.1:1.06/(1+flash*.0035))-exposure)*(1-Math.exp(-dt*7));
   for(const v of views){
-    aim(t,dt/views.length,v.rect);
+    aim(t,dt/views.length,v);
     const a=performance.now();
-    stage.begin(v.tech);stage.render(v,{focus:k,radius:far,exposure});stage.end();
+    stage.begin(v.tech);stage.render(v,{focus:k.clone().add(new Vector3(...v.off)),radius:far,exposure});stage.end();
     tally(v.tech,{solve:v.run.cost,skin:v.skinCost,draw:performance.now()-a});
   }
   stage.poll((tech,ms)=>tally(tech,{gpu:ms}));
   if(state.playing&&t>=def.end-.001){state.playing=false;sync();}
-  $('time').value=Math.round((t-def.pace[0][0])/(def.end-def.pace[0][0])*1000);
+  if(goal===null)$('time').value=Math.round((t-def.pace[0][0])/(def.end-def.pace[0][0])*1000);
   const real=t*metres()/1200;$('clock').textContent=(real<0?'−':'')+Math.abs(real).toFixed(1)+' s';
 }
 function tally(tech,m){
@@ -293,11 +338,11 @@ function meter(){
     const c=costs[state.scene+k]??{},tr=document.createElement('tr');
     if(views.some(v=>v.tech===k))tr.className='now';
     const th=document.createElement('th');th.scope='row';th.textContent=t.short;tr.append(th);
-    for(const f of ['solve','skin','gpu']){const td=document.createElement('td');td.textContent=num(middle(c[f]));tr.append(td);}
+    for(const f of ['fps','solve','skin','gpu']){const td=document.createElement('td');td.textContent=num(middle(c[f]));tr.append(td);}
     return tr;
   }));
   const s=views[0]?.s,live=views.find(v=>v.run.sim);
-  if(s)$('fine').textContent=`Milliseconds, median. ${s.Q.toLocaleString('en')} plates, ${((views[0].model.triangles||0)/1000).toFixed(0)}k triangles`+(live?`, ${live.run.sim.tears.toLocaleString('en')} tears`:'')+(views.some(v=>v.tech==='baked')?`, ${(views.find(v=>v.tech==='baked').run.bytes()/1e6).toFixed(1)} MB of keys`:'')+'.'+(stage.timer?'':' This browser hides GPU time.');
+  if(s)$('fine').textContent=`Milliseconds, median. ${s.Q.toLocaleString('en')} plates, ${((views[0].model.triangles||0)/1000).toFixed(0)}k triangles`+(live?`, ${(live.run.tears??0).toLocaleString('en')} tears`:'')+(views.some(v=>v.tech==='baked')?`, ${(views.find(v=>v.tech==='baked').run.bytes()/1e6).toFixed(1)} MB of keys`:'')+'.'+(stage.timer?'':' This browser hides GPU time.');
 }
 
 function sync(){
@@ -312,9 +357,12 @@ function sync(){
   $('strengthOut').textContent=p.strength.toFixed(2)+'×';$('ductilityOut').textContent=Math.round(p.ductility*20)+' %';
   $('energyOut').textContent=p.energy.toFixed(2)+'×';$('speedOut').textContent=speed().toFixed(2)+'×';
   $('split').hidden=!state.compare;$('nameA').textContent=techniques[state.tech].name;$('nameB').textContent=techniques[state.other].name;
+  // Sliders that do nothing for the chosen technique say so.
+  const used=[state.tech,...(state.compare?[state.other]:[])],off={strength:used.every(t=>t==='rigid'),ductility:used.every(t=>t==='rigid'||t==='bent')};
+  for(const k in off){$(k).disabled=off[k];$(k).parentElement.classList.toggle('off',off[k]);if(off[k])$(k+'Out').textContent='not used here';}
+  $('legend').hidden=!state.stress;
   $('play').classList.toggle('paused',!state.playing);$('play').setAttribute('aria-label',state.playing?'Pause':'Play');
 }
-let dragging=false;
 function wire(){
   for(const [k,s] of Object.entries(scenarios)){
     const b=document.createElement('button');b.type='button';b.dataset.scene=k;b.textContent=small.matches?s.short:s.name;
@@ -335,15 +383,14 @@ function wire(){
   $('other').onchange=e=>{state.other=e.target.value;if(state.other===state.tech)state.tech=Object.keys(techniques).find(k=>k!==state.other);state.compare=true;restart();};
   for(const k of ['size','speed'])$(k).oninput=e=>{state[k]=+e.target.value;if(k==='speed'&&Math.abs(state.speed-60)<3)state.speed=60;sync();};
   for(const k of ['strength','ductility','energy'])$(k).oninput=e=>{state[k]=+e.target.value;sync();later();};
-  $('stress').onchange=e=>{state.stress=e.target.checked;};
+  $('stress').onchange=e=>{state.stress=e.target.checked;sync();};
   $('quality').onchange=e=>{state.quality=e.target.value;choose();for(const k in costs)delete costs[k];restart();};
   document.querySelectorAll('#pace button').forEach(b=>b.onclick=()=>{state.pace=b.dataset.pace;sync();});
-  const toggle=()=>{if(!state.playing&&state.t>=scenarios[state.scene].end-.01){restart();return;}state.playing=!state.playing;sync();};
+  const toggle=()=>{if(!state.playing&&state.t>=scenarios[state.scene].end-.01){restart();return;}state.playing=!state.playing;if(goal!==null){goal=null;$('note').hidden=true;}sync();};
   $('play').onclick=toggle;$('again').onclick=restart;
-  $('time').oninput=e=>{dragging=true;const d=scenarios[state.scene];state.playing=false;state.t=d.pace[0][0]+e.target.value/1000*(d.end-d.pace[0][0]);sync();};
-  $('time').onchange=()=>{dragging=false;};
+  $('time').oninput=e=>{const d=scenarios[state.scene];state.playing=false;goal=d.pace[0][0]+e.target.value/1000*(d.end-d.pace[0][0]);sync();};
   $('more').onclick=()=>{const o=document.body.classList.toggle('open');$('more').setAttribute('aria-expanded',o);layout();};
-  $('measure').onclick=measure;
+  $('measure').onclick=measure;$('home').onclick=controls;
   addEventListener('keydown',e=>{
     if(e.target.matches('input,select,button'))return;
     if(e.key===' '){e.preventDefault();toggle();}
@@ -357,10 +404,11 @@ async function measure(){
   const keep={...state};$('measure').disabled=true;
   for(const k in costs)if(k.startsWith(state.scene))delete costs[k];
   for(const k of Object.keys(techniques)){
+    $('measure').textContent=`Measuring ${techniques[k].name.toLowerCase()}`;
     Object.assign(state,{tech:k,compare:false,pace:'real',speed:60});restart();state.t=0;
     await new Promise(done=>{const T0=performance.now();const wait=()=>{if(state.t>4||performance.now()-T0>25000)done();else setTimeout(wait,100);};wait();});
   }
-  Object.assign(state,{tech:keep.tech,compare:keep.compare,pace:keep.pace,speed:keep.speed});$('measure').disabled=false;restart();
+  Object.assign(state,{tech:keep.tech,compare:keep.compare,pace:keep.pace,speed:keep.speed});$('measure').disabled=false;$('measure').textContent='Measure all four';restart();
 }
 function choose(){
   fewer=null;

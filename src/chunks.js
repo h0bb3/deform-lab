@@ -104,7 +104,7 @@ export class ChunkRun{
       }});
       if(touch.size&&!broken){
         broken=true;this.contact=n*h;const c=[...touch.values()][0],at=c.p.clone().divideScalar(c.k);this.hitAt=at.toArray();
-        for(const g of parts){const o=g.p.clone().sub(at),d=o.length();g.start=this.contact+d/2600;if(d<520){g.v.addScaledVector(o.normalize(),26*k*(1-d/520)*(1+this.r()));g.w.copy(g.axis).multiplyScalar(.22*(1-d/520));}}
+        for(const g of parts){const o=g.p.clone().sub(at),d=o.length();g.start=this.contact+d/2600;if(d<520){const e=this.bent?.2:1;g.v.addScaledVector(o.normalize(),26*e*k*(1-d/520)*(1+this.r()));g.w.copy(g.axis).multiplyScalar(.22*e*(1-d/520));}}
       }
       for(const e of touch.values()){
         const A=parts[e.i],B=parts[e.j],nrm=e.n.normalize(),p=e.p.divideScalar(e.k),ra=p.clone().sub(A.p),rb=p.clone().sub(B.p);
@@ -112,7 +112,9 @@ export class ChunkRun{
         const ca=ra.clone().cross(nrm),cb=rb.clone().cross(nrm),inv=1/A.mass+1/B.mass+ca.lengthSq()/A.I+cb.lengthSq()/B.I;
         const push=Math.min(e.deep,2.5)*.25/(1/A.mass+1/B.mass);
         A.p.addScaledVector(nrm,-push/A.mass);B.p.addScaledVector(nrm,push/B.mass);
-        if(vn<0){const J=-1.42*vn/inv;A.v.addScaledVector(nrm,-J/A.mass);B.v.addScaledVector(nrm,J/B.mass);A.w.addScaledVector(ca,-J/A.I);B.w.addScaledVector(cb,J/B.I);}
+        if(vn<0){const J=-(this.bent?1:1.42)*vn/inv;A.v.addScaledVector(nrm,-J/A.mass);B.v.addScaledVector(nrm,J/B.mass);A.w.addScaledVector(ca,-J/A.I);B.w.addScaledVector(cb,J/B.I);}
+        // Bent steel grips: the two are dragged along together.
+        if(this.bent){const all=W.copy(A.v).multiplyScalar(A.mass).addScaledVector(B.v,B.mass).divideScalar(A.mass+B.mass);A.v.lerp(all,.05);B.v.lerp(all,.05);A.w.multiplyScalar(.985);B.w.multiplyScalar(.985);}
       }
       for(const g of parts){g.p.addScaledVector(g.v,h);const w=g.w.length();if(w>1e-6)g.o.premultiply(new Quaternion().setFromAxisAngle(W.copy(g.w).divideScalar(w),w*h));}
     }

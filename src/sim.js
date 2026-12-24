@@ -94,7 +94,7 @@ export class Sim{
       x[j]+=(v[j]+=f[j]*k)*h;x[j+1]+=(v[j+1]+=f[j+1]*k)*h;x[j+2]+=(v[j+2]+=f[j+2]*k)*h;
     }
     this.solve();
-    if(this.touch)this.collide();
+    if(this.touch&&this.pairs)this.collide();
     const inv=1/h;
     for(let j=0,n=N*3;j<n;j++)v[j]=(x[j]-p[j])*inv;
     this.time+=h;

@@ -38,7 +38,7 @@ export class LiveRun{
     if(now>=head-1e-6){
       const rest=Math.min(step,now-head),n=sim.N*3;
       for(let i=0;i<n;i++)this.x[i]=sim.x[i]+sim.v[i]*rest;
-      this.q=sim.q;this.N=sim.N;this.heat.set(sim.heat.subarray(0,sim.N));
+      this.q=sim.q;this.N=sim.N;this.heat.set(sim.heat.subarray(0,sim.N));this.tears=sim.tears;
     }else this.play(now);
     this.cost=performance.now()-T0;
   }
@@ -59,11 +59,11 @@ export class LiveRun{
       }
       this.heat[n]=(n<a.N?a.heat[n]+(b.heat[n]-a.heat[n])*f:b.heat[n]*f)/255;
     }
-    this.N=N;this.q=b.q;
+    this.N=N;this.q=b.q;this.tears=t<=0?0:b.tears;
   }
-  live(){const {sim}=this;return {t:this.ticks*step,N:sim.N,x:sim.x,heat:Uint8Array.from(sim.heat.subarray(0,sim.N),h=>h*255),q:sim.q};}
+  live(){const {sim}=this;return {t:this.ticks*step,N:sim.N,x:sim.x,tears:sim.tears,heat:Uint8Array.from(sim.heat.subarray(0,sim.N),h=>h*255),q:sim.q};}
   get pose(){return this;}
-  bytes(){let n=0,q=null;for(const f of this.tape){n+=f.N*8;if(f.q!==q)n+=f.q.byteLength;q=f.q;}return n;}
+  bytes(){let n=0,q=null;for(const f of this.tape){n+=f.x.byteLength+f.heat.byteLength;if(f.q!==q)n+=f.q.byteLength;q=f.q;}return n;}
 }
 // Solved once, kept as sparse keys and played back.
 export class BakedRun extends LiveRun{

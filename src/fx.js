@@ -32,7 +32,10 @@ export class Effects{
   clear(){for(const l of this.layers){l.data.a.array.fill(1e9);l.at=0;for(const k in l.data){l.data[k].clearUpdateRanges();l.data[k].needsUpdate=true;}l.low=Infinity;l.high=-1;}this.r=random('fx');}
   put(l,values){
     const i=l.at++%l.n;
-    for(const k in values)l.data[k].array.set(values[k],i*l.data[k].itemSize);
+    for(const k in values){
+      if(values[k].length!==l.data[k].itemSize)throw new Error(`effect ${k} has ${values[k].length} values`);
+      l.data[k].array.set(values[k],i*l.data[k].itemSize);
+    }
     l.low=Math.min(l.low,i);l.high=Math.max(l.high,i);
   }
   flush(){
@@ -68,13 +71,13 @@ export class Effects{
       }
     }
     if(burning>.12&&r()<.55)for(let i=0;i<3;i++)
-      this.puff(p.map((e,m)=>e-out[m]*r()*12),go(r.range(30,60+170*burning),20),t+r()*.45,r.range(.7,2.4),r.range(5,13),r.range(16,40),r.range(.45,.95),0);
+      this.puff(p.map((e,m)=>e-out[m]*r()*12),go(r.range(30,60+170*burning),14),t+.08+r()*.8,r.range(.6,2.1),r.range(3,8),r.range(14,38),r.range(.3,.7),0);
   }
   blast(p,v,t,energy){
-    const r=this.r,k=Math.cbrt(energy/6e13),n=Math.round(46*Math.min(1.4,k));
+    const r=this.r,k=Math.cbrt(energy/6e13),n=Math.round(34*Math.min(1.4,k));
     for(let i=0;i<n;i++){
       const a=r()*6.2832,z=r.range(-1,1),q=Math.sqrt(1-z*z),d=[z*.7,q*Math.cos(a),q*Math.sin(a)],s=r.range(.15,1)*230*k;
-      this.puff(p.map((e,m)=>e+d[m]*r()*26*k),d.map((e,m)=>e*s+v[m]),t+r()*.5,r.range(2.2,5.8),r.range(16,32)*k,r.range(18,52)*k,r.range(.5,.95),0);
+      this.puff(p.map((e,m)=>e+d[m]*r()*26*k),d.map((e,m)=>e*s+v[m]),t+.25+r()*1.1,r.range(1.6,5),r.range(8,22)*k,r.range(18,52)*k,r.range(.35,.8),0);
     }
     for(let i=0;i<n*.6;i++){
       const a=r()*6.2832,z=r.range(-1,1),q=Math.sqrt(1-z*z),d=[z,q*Math.cos(a),q*Math.sin(a)],s=r.range(.3,1)*120*k;
@@ -82,7 +85,7 @@ export class Effects{
     }
     for(let i=0;i<n*9;i++){
       const a=r()*6.2832,z=r.range(-1,1),q=Math.sqrt(1-z*z),d=[z,q*Math.cos(a),q*Math.sin(a)],s=r.range(60,420)*k;
-      this.spark([...p],d.map((e,m)=>e*s+v[m]),t+r()*.5,r.range(2,7),r.range(.4,1.3),r.range(.7,1.2));
+      this.spark([...p],d.map((e,m)=>e*s+v[m]),t+.12+r()*.9,r.range(2,7),r.range(.4,1.3),r.range(.7,1.2));
     }
   }
 }

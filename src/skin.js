@@ -61,6 +61,7 @@ export class Skin{
   // How far each plate's rim has parted from its neighbour, at both ends.
   rims(x,q){
     const {s,amp,cells,wasOpen}=this,Q=s.Q,next=s.next,A=s.nextA,B=s.nextB;
+    this.bays.fill(0);
     for(let i=0;i<Q;i++){
       const g=i*12,o=i*4;
       cells[g]=q[o];cells[g+1]=q[o+1];cells[g+2]=q[o+2];cells[g+3]=q[o+3];

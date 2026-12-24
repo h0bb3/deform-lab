@@ -113,10 +113,12 @@ export class Stage{
     R.setRenderTarget(this.full);R.clear();
     this.sky.render(R);R.render(this.stars,camera);
     const fx=view.effects;
-    R.render(view.model.scene,camera);R.render(view.solids,camera);
+    R.render(view.model.scene,camera);
+    const bare=u.uStressView.value>.5;      // strain alone, without sparks and gas
+    if(!bare)R.render(view.solids,camera);
     // Gas in fewer pixels, cut against the depth of the hull
     u.tDepth.value=this.full.depthTexture;u.uView.value.set(this.half.width,this.half.height);
-    R.setRenderTarget(this.half);R.setClearColor(0,0);R.clear();R.render(view.gas,camera);void fx;
+    R.setRenderTarget(this.half);R.setClearColor(0,0);R.clear();if(!bare)R.render(view.gas,camera);void fx;
     this.merge.material.uniforms.tScene.value=this.full.texture;this.merge.material.uniforms.tPuff.value=this.half.texture;
     R.setRenderTarget(this.sum);this.merge.render(R);
     // Glare

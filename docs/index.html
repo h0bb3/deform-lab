@@ -50,8 +50,11 @@ td{text-align:right;padding:3px 0;border-top:1px solid var(--line)}
 tbody th{color:#c9c8c3;border-top:1px solid var(--line)}
 tr.now th{color:var(--hot)}
 #fine{color:var(--dim);font-size:12px;margin:8px 0}
-#measure{border:1px solid #ffffff40;width:100%}
-#measure:hover,#again:hover,#play:hover,#more:hover{background:#ffffff14}
+#measure,#home{border:1px solid #ffffff40;width:100%}#home{margin-top:8px}
+.off label{color:var(--dim)}.off input{opacity:.35;cursor:default}
+#legend{margin:0 0 6px;color:#c9c8c3;font-size:13px}#legend i{display:inline-block;width:10px;height:10px;margin:0 5px 0 0}#legend i+i,#legend i:not(:first-child){margin-left:10px}
+.press{background:#4aa8ff}.pull{background:#ff8a2a}.torn{background:#fff3c4}
+#measure:hover,#home:hover,#again:hover,#play:hover,#more:hover{background:#ffffff14}
 footer{position:fixed;left:0;right:0;bottom:0;height:60px;padding:0 14px;display:flex;align-items:center;gap:8px;background:var(--pane)}
 #time{flex:1;min-width:60px}
 #play{width:40px;padding:0;display:grid;place-items:center}
@@ -87,6 +90,7 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   #techniques button{min-height:44px}
 }
 @media (max-width:820px) and (orientation:portrait){
+  body.open #line{display:none}
   #split::before{left:0;right:0;top:50%;bottom:auto;width:auto;height:1px}
   #split #nameA{left:16px;right:auto;bottom:calc(50% + 10px)}#split #nameB{left:16px;bottom:auto;top:calc(50% + 10px)}
 }
@@ -119,7 +123,7 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   </section>
   <section>
     <h2>Cost per frame</h2>
-    <table id="costs"><thead><tr><th scope="col">Technique</th><th scope="col">Solve</th><th scope="col">Skin</th><th scope="col">GPU</th></tr></thead><tbody></tbody></table>
+    <table id="costs"><thead><tr><th scope="col">Technique</th><th scope="col">fps</th><th scope="col">Solve</th><th scope="col">Skin</th><th scope="col">GPU</th></tr></thead><tbody></tbody></table>
     <p id="fine"></p>
     <button id="measure" type="button">Measure all four</button>
   </section>
@@ -134,7 +138,9 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
     <h2>View</h2>
     <div class="slide"><label for="speed">Time scale</label><output id="speedOut"></output><input id="speed" type="range" min="0" max="100" value="60"></div>
     <label class="check"><input type="checkbox" id="stress"><span>Show strain</span></label>
+    <p id="legend" hidden><i class="press"></i>pressed <i class="pull"></i>stretched <i class="torn"></i>torn</p>
     <div class="row"><label for="quality">Detail</label><select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
+    <button id="home" type="button">Reset camera</button>
   </section>
 </aside>
 <footer>
@@ -147,6 +153,6 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   <button id="more" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
 </footer>
 <p id="note" role="status" hidden></p>
-<script type="module" src="lab.js?v=78251520435c"></script>
+<script type="module" src="lab.js?v=5f6f6e34a652"></script>
 </body>
 </html>

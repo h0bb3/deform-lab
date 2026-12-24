@@ -41,8 +41,11 @@ td{text-align:right;padding:3px 0;border-top:1px solid var(--line)}
 tbody th{color:#c9c8c3;border-top:1px solid var(--line)}
 tr.now th{color:var(--hot)}
 #fine{color:var(--dim);font-size:12px;margin:8px 0}
-#measure{border:1px solid #ffffff40;width:100%}
-#measure:hover,#again:hover,#play:hover,#more:hover{background:#ffffff14}
+#measure,#home{border:1px solid #ffffff40;width:100%}#home{margin-top:8px}
+.off label{color:var(--dim)}.off input{opacity:.35;cursor:default}
+#legend{margin:0 0 6px;color:#c9c8c3;font-size:13px}#legend i{display:inline-block;width:10px;height:10px;margin:0 5px 0 0}#legend i+i,#legend i:not(:first-child){margin-left:10px}
+.press{background:#4aa8ff}.pull{background:#ff8a2a}.torn{background:#fff3c4}
+#measure:hover,#home:hover,#again:hover,#play:hover,#more:hover{background:#ffffff14}
 footer{position:fixed;left:0;right:0;bottom:0;height:60px;padding:0 14px;display:flex;align-items:center;gap:8px;background:var(--pane)}
 #time{flex:1;min-width:60px}
 #play{width:40px;padding:0;display:grid;place-items:center}
@@ -78,6 +81,7 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   #techniques button{min-height:44px}
 }
 @media (max-width:820px) and (orientation:portrait){
+  body.open #line{display:none}
   #split::before{left:0;right:0;top:50%;bottom:auto;width:auto;height:1px}
   #split #nameA{left:16px;right:auto;bottom:calc(50% + 10px)}#split #nameB{left:16px;bottom:auto;top:calc(50% + 10px)}
 }
