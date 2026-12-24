@@ -78,7 +78,7 @@ export const scenarios={
       }
       const torque=2.6e12*energy;
       sim.fields.push(z=>{
-        const k=torque*smooth(z.time,0,1.4)*(1-smooth(z.time,5.5,7));
+        const k=torque*smooth(z.time,0,1.4)*(1-smooth(z.time,4.2,5.4));
         if(k<=0)return;
         for(const [list,I,g] of [[aft,a2,k],[fore,b2,-k]])for(const i of list){
           const j=i*3,m=sim.m[i]*g/I;
@@ -95,7 +95,7 @@ export const scenarios={
       {design:'ship',at:[-640,-14,24],yaw:0,v:[62,0,0]},
       {design:'spine',at:[118,0,-60],yaw:1.36,pitch:.05,v:[-48,0,0]},
     ],
-    source:[20,0,0],end:17,camera:{yaw:.5,pitch:.33,dist:1430,target:[-150,0,20]},
+    source:[20,0,0],end:17,camera:{yaw:.42,pitch:.36,dist:1240,target:[-150,0,20]},
     pace:[[-1.2,1],[.2,1],[.8,.5],[4,.62],[8,1]],
     build(sim){
       sim.glow=.42;

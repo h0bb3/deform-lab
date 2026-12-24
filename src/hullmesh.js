@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {KIND} from './structure.js';
-import {random,smooth} from './util.js';
+import {random} from './util.js';
 
 // Everything drawn on the hull: skin, lining, ribs, decks, torn rims and
 // fittings. Each vertex belongs to one plate and carries its place on it.
@@ -8,7 +8,11 @@ export const MAT={hull:0,lining:1,rim:2,deck:3,truss:4,fitting:5,engine:6,machin
 const thick=3.2;
 
 export function buildMesh(s,{skin,plate},{detail=1}={}){
-  const pos=[],nor=[],cell=[],st=[],uv=[],mat=[],index=[];
+  const pos=[],nor=[],cell=[],st=[],uv=[],mat=[];
+  // Triangles by when they can be seen. The inside of a bay is only drawn once
+  // that bay is open, and the shadow does without rims, lining and small parts.
+  const outside=[],shade=[],inside=Array.from({length:s.bays},()=>[]),shadeIn=Array.from({length:s.bays},()=>[]);
+  let index=outside,dark=null;
   const x=s.rest,q=s.quads;
   let count=0;
   const C=(i,j,m)=>x[q[i*4+j]*3+m];
@@ -23,7 +27,7 @@ export function buildMesh(s,{skin,plate},{detail=1}={}){
     mat.push(type,edge,Math.round(ao*255),Math.round(rnd*255));
     return count++;
   };
-  const tri=(a,b,c,flip)=>{if(flip)index.push(a,c,b);else index.push(a,b,c);};
+  const tri=(a,b,c,flip)=>{const l=flip?[a,c,b]:[a,b,c];index.push(...l);dark?.push(...l);};
   // Grid over a plate, at height h over it.
   const sheet=(i,seg,h,type,ao,flip,n)=>{
     const first=count,N=flip?n.map(e=>-e):n;
@@ -54,6 +58,7 @@ export function buildMesh(s,{skin,plate},{detail=1}={}){
   const box=(i,n,a,b,w,l,h,{type=MAT.fitting,base=0,ao=.55,rnd=.5,taper=0,turn=0}={})=>{
     const U=[0,1,2].map(m=>C(i,1,m)-C(i,0,m)),V=[0,1,2].map(m=>C(i,3,m)-C(i,0,m));
     const lu=Math.hypot(...U)||1,lv=Math.hypot(...V)||1;
+    const keep=dark;if(h<4&&Math.min(w,l)<9)dark=null;
     const at=[0,1,2].map(m=>bil(i,a,b,m));
     // Lined up with the ship, whatever the plate's own edges do.
     let e=U.map(k=>k/lu);
@@ -83,6 +88,7 @@ export function buildMesh(s,{skin,plate},{detail=1}={}){
       const c=k?[[-1,sg],[1,sg]]:[[sg,-1],[sg,1]];
       face([P(...c[0],0),P(...c[1],0),P(...c[1],1),P(...c[0],1)],N,[ao,ao,t,t]);
     }
+    dark=keep;
   };
   // Engine bell: open cone with a hot throat.
   const bell=(i,n,a,b,r0,r1,h)=>{
@@ -113,6 +119,7 @@ export function buildMesh(s,{skin,plate},{detail=1}={}){
   for(let i=0;i<s.Q;i++){
     const kind=s.kind[i],n=[0,1,2].map(m=>s.normal[i*3+m]);
     const body=s.hulls?.findLast(h=>i>=h.firstQuad)??s;
+    const out_=()=>{index=outside;dark=shade;},in_=cast=>{index=inside[s.bay[i]];dark=cast?shadeIn[s.bay[i]]:null;};
     if(kind===KIND.shell||kind===KIND.cap){
       // Point the normal out of the hull.
       const [cx,cy,cz]=[0,1,2].map(m=>s.centre[i*3+m]);
@@ -120,7 +127,7 @@ export function buildMesh(s,{skin,plate},{detail=1}={}){
       const out=kind===KIND.cap?Math.sign(cx)*n[0]:(cy-f.y)*n[1]+cz*n[2];
       const flip=out<0;
       const N=flip?n.map(e=>-e):n;
-      sheetOn(i,skin,0,MAT.hull,1,flip,N,n);
+      out_();sheetOn(i,skin,0,MAT.hull,1,flip,N,n);in_(false);
       sheetOn(i,Math.max(2,skin>>1),-thick,MAT.lining,.75,!flip,N,n,true);
       walls(i,skin,0,-thick,N);
       const r=random('fit'+body.design+Math.round(cx/9)+'/'+Math.round(cy/9)+'/'+Math.round(Math.abs(cz)/9));
@@ -130,18 +137,18 @@ export function buildMesh(s,{skin,plate},{detail=1}={}){
         box(i,N.map(e=>-e),.5,.04,edgeLength(i,0)*.98,1.6,5.5,{type:MAT.lining,base:thick,ao:.6,rnd:.2});
         box(i,N.map(e=>-e),.04,.5,1.3,edgeLength(i,3)*.98,3.4,{type:MAT.lining,base:thick,ao:.6,rnd:.3});
         if(skin>3)box(i,N.map(e=>-e),.54,.5,1,edgeLength(i,3)*.98,2.4,{type:MAT.lining,base:thick,ao:.6,rnd:.4});
-        fittings(i,N,u,f,cy,cz,r,A,body);
+        out_();fittings(i,N,u,f,cy,cz,r,A,body);
       }else if(cx<0&&body.design==='ship'){
-        const wide=C(i,1,2)-C(i,0,2);void wide;
+        out_();
         const near=[[0,0,27],[-52,18,17],[52,18,17],[-52,-22,17],[52,-22,17]];
         for(const [z,y,rad] of near)if(owns(i,z,y+f.y)){
           bell(i,N,...locate(i,z,y+f.y),rad*.5,rad,rad*1.5);
           box(i,N,...locate(i,z,y+f.y),rad*1.5,rad*1.5,5,{rnd:.2,turn:.78});
         }
-      }else for(let k=0;k<3*detail;k++)box(i,N,r(),r(),r.range(3,12),r.range(3,12),r.range(1,7),{rnd:r()});
+      }else for(let k=(out_(),0);k<3*detail;k++)box(i,N,r(),r(),r.range(3,12),r.range(3,12),r.range(1,7),{rnd:r()});
     }else{
       const type=kind===KIND.deck?MAT.deck:MAT.truss,r=random('in'+i);
-      sheet(i,plate,.9,type,.8,false,n);sheet(i,plate,-.9,type,.55,true,n);
+      in_(true);sheet(i,plate,.9,type,.8,false,n);in_(false);sheet(i,plate,-.9,type,.55,true,n);
       walls(i,plate,.9,-.9,n);
       if(kind===KIND.deck){
         const up=n[1]>0?n:n.map(e=>-e);
@@ -163,7 +170,14 @@ export function buildMesh(s,{skin,plate},{detail=1}={}){
     for(let b=0;b<=seg;b++)for(let a=0;a<=seg;a++)
       add(i,[0,1,2].map(m=>bil(i,a/seg,b/seg,m)+N[m]*h),V,a/seg,b/seg,type,255,ao,s.tint[i]);
     for(let b=0;b<seg;b++)for(let a=0;a<seg;a++){
-      const o=first+b*(seg+1)+a;tri(o,o+1,o+seg+2,flip);tri(o,o+seg+2,o+seg+1,flip);
+      const o=first+b*(seg+1)+a;
+      const keep=dark;if(seg%2===0)dark=null;
+      tri(o,o+1,o+seg+2,flip);tri(o,o+seg+2,o+seg+1,flip);dark=keep;
+      // Every other point is enough for a shadow.
+      if(dark&&seg%2===0&&a%2===0&&b%2===0){
+        const w=seg+1,l=[[o,o+2,o+2*w+2],[o,o+2*w+2,o+2*w]];
+        for(const [p,q,r] of l)dark.push(...(flip?[p,r,q]:[p,q,r]));
+      }
     }
   }
   function edgeLength(i,e){return Math.hypot(...[0,1,2].map(m=>C(i,e,m)-C(i,(e+1)%4,m)));}
@@ -226,8 +240,15 @@ export function buildMesh(s,{skin,plate},{detail=1}={}){
   g.setAttribute('st',new T.BufferAttribute(new Uint16Array(st),2,true));
   g.setAttribute('uv',new T.BufferAttribute(new Float32Array(uv),2));
   g.setAttribute('mat',new T.BufferAttribute(new Uint8Array(mat),4));
-  g.setIndex(new T.BufferAttribute(new Uint32Array(index),1));
-  g.boundingSphere=new T.Sphere(new T.Vector3(),1e6);
-  void smooth;
-  return g;
+  const wire=(geo,first,bays)=>{
+    let n=first.length;const range=[[0,n]];
+    for(const b of bays){range.push([n,b.length]);n+=b.length;}
+    const all=new Uint32Array(n);let o=0;for(const l of [first,...bays]){all.set(l,o);o+=l.length;}
+    geo.setIndex(new T.BufferAttribute(all,1));geo.boundingSphere=new T.Sphere(new T.Vector3(),1e6);geo.userData.range=range;
+  };
+  wire(g,outside,inside);
+  const d=new T.BufferGeometry();
+  for(const k of ['position','normal','cell','st','uv','mat'])d.setAttribute(k,g.attributes[k]);
+  wire(d,shade,shadeIn);
+  return {hull:g,shade:d};
 }

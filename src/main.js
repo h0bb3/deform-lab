@@ -121,7 +121,8 @@ class View{
       this.struck=true;shake=Math.max(shake,.8);const r=effects.r,p=this.def.source.map((v,i)=>i?v*1.04:v),out=inward(this.def.source).map(v=>-v);
       const spray=(a,b,s)=>{const k=r.range(a,b);return out.map((e,i)=>e*k+r.range(-s,s));};
       for(let i=0;i<420;i++)effects.spark(p.map(e=>e+r.range(-22,22)),spray(30,330,150),0,r.range(1.4,5),r.range(.4,1.3),r.range(.7,1.2));
-      for(let i=0;i<34;i++)effects.puff(p.map(e=>e+r.range(-20,20)),spray(10,130,60),r()*.4,r.range(2,5),r.range(10,22),r.range(16,40),r.range(.4,.8),i%3?0:1);
+      // Thrown back out of the hole as a ragged cone, thin and fast.
+      for(let i=0;i<54;i++){const s=r()**.6;effects.puff(p.map(e=>e+r.range(-14,14)),spray(15,260*s,26+80*s),r()*.35,r.range(.8,3.4),r.range(4,11),r.range(12,46),r.range(.18,.55),i%3===0?0:i%3);}
       for(let i=0;i<46;i++)effects.plate(p.map(e=>e+r.range(-34,34)),spray(20,150,70),r()*.3,r.range(1.5,7),.25);
     }
     for(let i=0;i<run.N*3;i++)before[i]=x[i];
@@ -139,7 +140,7 @@ function rebuild(){
   views=[state.tech,...(state.compare?[state.other]:[])].map(t=>new View(t));
   stage.u.uWave.value=views[0].wave;layout();
 }
-function restart(){state.t=scenarios[state.scene].pace[0][0];state.playing=true;shake=0;rebuild();sync();}
+function restart(){if(fewer){tier=fewer;fewer=null;for(const k in costs)delete costs[k];}state.t=scenarios[state.scene].pace[0][0];state.playing=true;shake=0;rebuild();sync();}
 let pending=0;
 function later(){clearTimeout(pending);pending=setTimeout(restart,180);}
 
@@ -147,10 +148,14 @@ function layout(){
   const w=innerWidth,h=innerHeight,most=tier==='low'?1.6:tier==='medium'?1.5:2;
   let d=Math.min(devicePixelRatio||1,most);
   if(w*h*d*d>3.4e6)d=Math.sqrt(3.4e6/(w*h));
+  d*=scale;
   if(test&&query.has('dpr'))d=+query.get('dpr');
   if(stage.w!==w||stage.h!==h||stage.dpr!==d)stage.size(w,h,d);
   const plain=document.body.classList.contains('plain');
-  const right=small.matches||plain?0:296,bottom=plain?0:$('panel').parentElement&&document.querySelector('footer').offsetHeight;
+  const right=small.matches||plain?0:296,
+    // On a phone the open sheet takes the lower part, and the ship moves up.
+    sheet=small.matches&&h>w&&document.body.classList.contains('open')?$('panel').offsetHeight:0,
+    bottom=plain?0:document.querySelector('footer').offsetHeight+sheet;
   const W=Math.round((w-right)*d),H=Math.round((h-bottom)*d),y=Math.round(bottom*d),full=[0,y,W,H];
   if(views.length<2)views[0]&&(views[0].rect=full);
   else if(small.matches&&h>w){const k=H>>1;views[0].rect=[0,y+k,W,H-k];views[1].rect=[0,y,W,k];}
@@ -171,7 +176,7 @@ function controls(){
   orbit={yaw:c.yaw,pitch:c.pitch,dist:c.dist,target:new Vector3(...c.target),held:false,push:0,idle:0};
 }
 const fingers=new Map();
-view.addEventListener('pointerdown',e=>{view.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY,e.button]);orbit.held=true;document.body.classList.remove('open');$('more').setAttribute('aria-expanded','false');});
+view.addEventListener('pointerdown',e=>{view.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY,e.button]);orbit.held=true;if(document.body.classList.contains('open')){document.body.classList.remove('open');$('more').setAttribute('aria-expanded','false');layout();}});
 for(const n of ['pointerup','pointercancel'])view.addEventListener(n,e=>fingers.delete(e.pointerId));
 view.addEventListener('pointermove',e=>{
   const p=fingers.get(e.pointerId);if(!p)return;
@@ -226,7 +231,7 @@ function aim(t,dt,rect){
   cam.lookAt(at);void t;
 }
 
-let last=0,frames=0,since=0,fps=0;
+let last=0,frames=0,since=0,fps=0,slow=0,scale=1,fewer=null;
 function frame(now){
   const dt=Math.min(.1,(now-last)/1000||.016);last=now;
   if(!stage.lost)draw(dt);
@@ -276,6 +281,13 @@ function tally(tech,m){
 const middle=l=>l?.length?[...l].sort((a,b)=>a-b)[l.length>>1]:null;
 function meter(){
   $('fps').textContent=Math.round(fps)+' fps';
+  // Too many pixels for this graphics card? Draw fewer.
+  const g=middle(costs[state.scene+state.tech]?.gpu?.slice(-30));
+  slow=state.quality==='auto'&&state.playing&&!document.hidden&&(fps<42||g>17)&&fps>4?slow+1:0;
+  // Too many plates for this processor? The next replay gets fewer.
+  const c=costs[state.scene+state.tech],cpu=(middle(c?.solve?.slice(-60))??0)+(middle(c?.skin?.slice(-60))??0);
+  if(state.quality==='auto'&&!fewer&&c?.solve?.length>60&&cpu>13&&tier!=='low')fewer=tier==='high'?'medium':'low';
+  if(slow>4&&scale>.62){scale*=.86;slow=0;layout();}
   const body=$('costs').tBodies[0],num=v=>v===null?'–':v<.095?'<0.1':v<10?v.toFixed(1):Math.round(v);
   body.replaceChildren(...Object.entries(techniques).map(([k,t])=>{
     const c=costs[state.scene+k]??{},tr=document.createElement('tr');
@@ -285,12 +297,12 @@ function meter(){
     return tr;
   }));
   const s=views[0]?.s,live=views.find(v=>v.run.sim);
-  if(s)$('fine').textContent=`Milliseconds, median. ${s.Q.toLocaleString('en')} plates, ${(views[0].model.mesh.geometry.index.count/3000).toFixed(0)}k triangles`+(live?`, ${live.run.sim.tears.toLocaleString('en')} tears`:'')+(views.some(v=>v.tech==='baked')?`, ${(views.find(v=>v.tech==='baked').run.bytes()/1e6).toFixed(1)} MB of keys`:'')+'.'+(stage.timer?'':' This browser hides GPU time.');
+  if(s)$('fine').textContent=`Milliseconds, median. ${s.Q.toLocaleString('en')} plates, ${((views[0].model.triangles||0)/1000).toFixed(0)}k triangles`+(live?`, ${live.run.sim.tears.toLocaleString('en')} tears`:'')+(views.some(v=>v.tech==='baked')?`, ${(views.find(v=>v.tech==='baked').run.bytes()/1e6).toFixed(1)} MB of keys`:'')+'.'+(stage.timer?'':' This browser hides GPU time.');
 }
 
 function sync(){
   const def=scenarios[state.scene];
-  $('line').textContent=def.line;
+  $('line').textContent=def.line+(def.movable?(touch?' Double tap':' Double click')+' the hull to hit it somewhere else.':'');
   document.querySelectorAll('#scenes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.scene===state.scene));
   document.querySelectorAll('#techniques button').forEach(b=>b.setAttribute('aria-checked',b.dataset.tech===state.tech));
   document.querySelectorAll('#pace button').forEach(b=>b.setAttribute('aria-checked',b.dataset.pace===state.pace));
@@ -330,7 +342,7 @@ function wire(){
   $('play').onclick=toggle;$('again').onclick=restart;
   $('time').oninput=e=>{dragging=true;const d=scenarios[state.scene];state.playing=false;state.t=d.pace[0][0]+e.target.value/1000*(d.end-d.pace[0][0]);sync();};
   $('time').onchange=()=>{dragging=false;};
-  $('more').onclick=()=>{const o=document.body.classList.toggle('open');$('more').setAttribute('aria-expanded',o);};
+  $('more').onclick=()=>{const o=document.body.classList.toggle('open');$('more').setAttribute('aria-expanded',o);layout();};
   $('measure').onclick=measure;
   addEventListener('keydown',e=>{
     if(e.target.matches('input,select,button'))return;
@@ -351,6 +363,7 @@ async function measure(){
   Object.assign(state,{tech:keep.tech,compare:keep.compare,pace:keep.pace,speed:keep.speed});$('measure').disabled=false;restart();
 }
 function choose(){
+  fewer=null;
   if(state.quality!=='auto'){tier=state.quality;return;}
   const ms=rate();tier=touch||small.matches||ms>5?'low':ms>1.9?'medium':'high';
 }

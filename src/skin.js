@@ -14,7 +14,7 @@ export class Skin{
     this.D=new Float64Array(cap*9);this.n=new Float32Array(cap);
     this.es=new Float32Array(cap);this.ex=new Float32Array(cap);
     this.inv=new Float64Array(s.Q*9);this.len=new Float64Array(s.Q*2);
-    this.amp=new Float32Array(s.Q*8);this.opened=[];this.wasOpen=new Uint8Array(s.Q*4);
+    this.amp=new Float32Array(s.Q*8);this.opened=[];this.wasOpen=new Uint8Array(s.Q*4);this.bays=new Uint8Array(s.bays);
     const x=s.rest,q=s.quads;
     for(let i=0;i<s.Q;i++){
       const [a,b,c,d]=[0,1,2,3].map(j=>q[i*4+j]*3),u=[],v=[],n=[0,1,2].map(m=>s.normal[i*3+m]);
@@ -25,7 +25,7 @@ export class Skin{
       this.len[i*2]=Math.hypot(...u);this.len[i*2+1]=Math.hypot(...v);
     }
   }
-  reset(){this.wasOpen.fill(0);this.opened.length=0;}
+  reset(){this.wasOpen.fill(0);this.bays.fill(0);this.opened.length=0;}
   // x: positions, q: the four nodes of every plate, origin: node before tears
   pose({x,q,N,origin,heat,scorch}){
     const {s,D,n,es,ex,inv,len,nodes}=this,rest=s.rest,Q=s.Q;
@@ -71,6 +71,7 @@ export class Skin{
           const a=q[m],b=q[k*4+A[m]],c=q[o+((e+1)&3)],d=q[k*4+B[m]];
           if(a!==b)u=gap(x,a*3,b*3);
           if(c!==d)v=gap(x,c*3,d*3);
+          if(u>0||v>0)this.bays[s.bay[i]]=1;
           if(u>.3&&v>.3&&!wasOpen[m]){wasOpen[m]=1;this.opened.push(m);}
         }
         cells[g+4+e*2]=amp[i*8+e*2]=u;cells[g+5+e*2]=amp[i*8+e*2+1]=v;

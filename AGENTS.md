@@ -1,0 +1,29 @@
+# Deform Lab: notes for agents
+
+A visual testbed, kept apart from Armada on purpose. **Never change the Armada repo or site from here.** `README.md` says what it is, `RESEARCH.md` why it works as it does.
+
+## Decisions
+- The user judges the look. Show pictures before grades or measurements.
+- Everything is solved for a 1,200 m hull. Other lengths only stretch time (and texture detail), because speeds and strains stay the same.
+- Effective sound speed is 2,400 m/s and the step 1/240 s. With 5,000 m/s nothing tore below 4e13 J and it cost twice as much.
+- A plate already free on two sides rarely splits again (`loose` in `src/sim.js`). Without it every wreck ends as confetti.
+- The page has no network calls and no trackers.
+
+## Facts that are easy to miss
+- Every node is a bone with an affine map. Vertices blend the four corners of their own plate, so a triangle never spans a tear.
+- Both sides of a tear use the same `jag()` on the rest position, so the torn lines fit. Change one side and gaps appear.
+- The inside of a bay is drawn only when that bay or a neighbour has an open seam. Views share the geometry, so `Model.show` sets the groups just before drawing.
+- Effects are births with a start time, so the clock can run backwards. Never step them.
+- Rigid sections copies Armada's formula from December 2026, read by hand. It does not follow later changes there.
+- GPU times on a laptop swing with clock speed and other load. Measure one run at a time and repeat.
+
+## Checks
+- `npm test`: whole at rest, mass, momentum, same result twice, playback.
+- `python3 -m http.server 8788 -d docs`, then `uv run --with playwright python tools/…`: `ui.py` walks the controls on phone and desktop, `live.py --measure` measures, `shot.py` takes stills, `passes.py` shows what the GPU spends time on.
+- `tools/look.sh` makes a sheet of ten standard stills. Look at it after every change to picture or solver.
+
+## Publishing
+- GitHub Pages serves `docs/` on `main`: https://h0bb3.github.io/deform-lab/
+- Run `npm run build`, commit `docs/` with the source, and push. Then check that the live page loads the new revision (`lab.js?v=…`).
+- The agent doing the work may publish without asking. A force push, or anything private made public, needs the user's yes.
+- `CLAUDE.md` points here.

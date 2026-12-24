@@ -1,0 +1,31 @@
+# Deform Lab
+
+How does a kilometre of ship come apart? Not like a box of bricks. This page lets a large hull bulge, buckle, twist and tear in real time, next to the simple way.
+
+**[Open the lab](https://h0bb3.github.io/deform-lab/)** (WebGL 2, desktop or phone)
+
+Four things happen to the hull: a reactor blast, a broken back, a runaway drive and a slow collision. Four techniques play them:
+
+| | |
+|---|---|
+| **Rigid sections** | A dozen stiff pieces. The reference |
+| **Bent sections** | The same pieces, bent and released in turn. Almost free |
+| **Baked** | The full solve, done once and played back |
+| **Live plates** | Up to 4,956 plates that stretch, buckle and tear, solved as you watch |
+
+Drag to turn, scroll or pinch to come closer. Double click the hull to hit it somewhere else. Space pauses, R replays, H hides the controls. Tick *Compare with* to see two techniques side by side.
+
+- [RESEARCH.md](RESEARCH.md): what really happens, how films and games fake it, and sources
+- [IDEAS-FOR-ARMADA.md](IDEAS-FOR-ARMADA.md): what could move into a game with a fleet on screen, and what it costs
+
+## Build
+
+```
+npm install
+npm run build
+npm test
+```
+
+The page is built into `docs/`. Links can carry settings: `?scene=strike&tech=bent&with=rigid&pace=real&detail=high`.
+
+MIT. Uses [three.js](https://threejs.org).

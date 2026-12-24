@@ -162,8 +162,8 @@ void main(){
     col=paint*(.28+1.3*tone)*(.72+.56*big.b);
     if(type==5)col*=.55+.6*rnd;
     if(uPaint>.5&&type==0&&abs(normalize(vN).y)<2.&&abs(vRest.z)>60.){
-      vec2 m=vec2((vRest.x*sign(vRest.z)-(vRest.z>0.?26.:-262.))/236.,(vRest.y+66.)/56.);
-      if(all(greaterThan(m,vec2(0.)))&&all(lessThan(m,vec2(1.))))col=mix(col,vec3(.72,.70,.64)*(.6+.5*tone),texture(tMark,vec2(m.x,m.y)).r*.85*smoothstep(.25,.5,cl.r+.15));
+      vec2 m=vec2((vRest.x*sign(vRest.z)-(vRest.z>0.?26.:-262.))/236.,(vRest.y+44.)/50.);
+      if(all(greaterThan(m,vec2(0.)))&&all(lessThan(m,vec2(1.))))col=mix(col,(paint.g>.2?vec3(.035,.04,.05):vec3(.72,.70,.64))*(.6+.5*tone),texture(tMark,vec2(m.x,m.y)).r*.9*smoothstep(.15,.4,cl.r+.15));
     }
     // Soot streaks and worn edges.
     col*=mix(1.,.55,smoothstep(.55,.85,cl.r)*.6);
@@ -207,8 +207,8 @@ void main(){
   float t=type==2?heat*(.55+.75*fine.r):heat*(smoothstep(.86,1.02,rim+(fine.r-.5)*.22)*.62+scorch*.12*fine.g);
   c+=ember(t)*.8+glow;
   if(uStressView>.5){
-    vec3 s=mix(vec3(.05,.06,.08),vec3(.1,.45,1.),smoothstep(.0,.22,press));
-    s=mix(s,vec3(1.,.36,.05),smoothstep(.0,.2,pull));s=mix(s,vec3(1.,.95,.6),rim*step(.01,heat));
+    vec3 s=mix(vec3(.05,.06,.08),vec3(.1,.45,1.),smoothstep(.0008,.035,press));
+    s=mix(s,vec3(1.,.36,.05),smoothstep(.0008,.035,pull));s=mix(s,vec3(1.,.95,.6),rim*step(.01,heat));
     c=s*(.25+.75*max(dot(normalize(vN),normalize(uSun+v)),0.));
   }
   o=vec4(min(max(c,0.),vec3(60.)),1.);
@@ -329,13 +329,15 @@ void main(){
     if(edge<R){
       float h=m-sqrt(max(R*R-b2,0.));
       vec3 p=(d*h-uPlanet)/R;
-      vec3 ax=normalize(vec3(.32,.9,.28));float la=dot(p,ax);
+      vec3 ax=normalize(vec3(.9,.5,.02));float la=dot(p,ax);
       vec3 e1=normalize(cross(ax,vec3(0.,0.,1.))),e2=cross(ax,e1);
-      vec2 uv=vec2(atan(dot(p,e1),dot(p,e2))/6.2832,la*.5);
-      vec2 w=(texture(tCloud,uv*vec2(4.,3.)).rg-.5)*vec2(.05,.035);
-      float s=texture(tCloud,vec2(uv.x*1.+w.x,uv.y*6.+w.y*4.)).r*.55+texture(tCloud,(uv+w)*vec2(9.,22.)).g*.28+texture(tCloud,(uv+w*2.)*vec2(23.,60.)).b*.17;
-      vec3 base=mix(vec3(.10,.17,.26),vec3(.52,.55,.56),smoothstep(.3,.72,s));
-      base=mix(base,vec3(.40,.30,.21),smoothstep(.5,.75,texture(tCloud,vec2(.3,uv.y*3.)).b)*.55);
+      vec2 uv=vec2(atan(-dot(p,e1),-dot(p,e2))/6.2832,la*.5);
+      // Weather in finer and finer flakes over a dark sea and a little land.
+      vec2 k=uv*vec2(5.,2.6),w=(texture(tCloud,k*.9).rg-.5)*.16;
+      float s=texture(tCloud,k*1.3+w).r*.42+texture(tCloud,k*3.7+w*2.3+.3).g*.28+texture(tCloud,k*9.1+w*3.).b*.18+texture(tCloud,k*23.+w*4.).r*.12;
+      float land=smoothstep(.54,.62,texture(tCloud,k*.55+.6).b*.75+texture(tCloud,k*4.1).r*.25);
+      vec3 base=mix(vec3(.035,.085,.17),mix(vec3(.17,.15,.10),vec3(.10,.14,.08),texture(tCloud,k*2.).g),land*.8);
+      base=mix(base,vec3(.60,.63,.66),smoothstep(.47,.74,s)*.9);
       float l=dot(p,uSun),day=smoothstep(-.09,.55,l);
       float fr=pow(1.-max(dot(p,-d),0.),3.);
       c=base*day*.34+vec3(.16,.36,.85)*fr*smoothstep(-.2,.35,l)*.62+vec3(.9,.32,.10)*exp(-pow((l+.015)*17.,2.))*.12;

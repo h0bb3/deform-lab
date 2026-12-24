@@ -37,7 +37,7 @@ export class Stage{
     this.shadow.depthTexture.minFilter=this.shadow.depthTexture.magFilter=T.LinearFilter;
     this.u.tShadow.value=this.shadow.depthTexture;this.u.uShadowStep.value=1/n;
     this.sunCamera=new T.OrthographicCamera(-1,1,1,-1,1,10);
-    this.hullMaterial=raw(S.hullVertex,S.hullFragment,this.u,{side:T.DoubleSide});
+    this.hullMaterial=raw(S.hullVertex,S.hullFragment,this.u,{side:T.FrontSide});
     this.depthMaterial=raw(S.depthVertex,S.depthFragment,this.u,{side:T.DoubleSide,colorWrite:false,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:4});
     this.sky=new FullScreenQuad(raw(S.quadVertex,S.skyFragment,this.u,{depthTest:false,depthWrite:false}));
     this.down=new FullScreenQuad(raw(S.quadVertex,S.downFragment,{t:{value:null},uTexel:{value:new T.Vector2()},uFirst:{value:0}},{depthTest:false,depthWrite:false}));
@@ -108,9 +108,7 @@ export class Stage{
     s.position.copy(focus).addScaledVector(u.uSun.value,k*2);s.lookAt(focus);s.updateMatrixWorld();s.updateProjectionMatrix();
     u.uShadow.value.multiplyMatrices(s.projectionMatrix,s.matrixWorldInverse);
     R.setRenderTarget(this.shadow);R.clear();
-    const mesh=view.model.mesh;
-    mesh.material=this.depthMaterial;R.render(view.model.scene,s);
-    mesh.material=this.hullMaterial;
+    view.model.show(this);R.render(view.model.shadeScene,s);
     // Hull, plates and sparks
     R.setRenderTarget(this.full);R.clear();
     this.sky.render(R);R.render(this.stars,camera);
@@ -141,7 +139,9 @@ export class Stage{
 // One drawn hull: the shared geometry and the textures of one technique.
 export class Model{
   constructor(geometry,skin,s){
-    this.mesh=new T.Mesh(geometry);this.mesh.frustumCulled=false;
+    this.s=s;this.geometry=geometry;
+    this.mesh=new T.Mesh(geometry.hull);this.shade=new T.Mesh(geometry.shade);this.mesh.frustumCulled=this.shade.frustumCulled=false;
+    this.shadeScene=new T.Scene();this.shadeScene.add(this.shade);
     this.scene=new T.Scene();this.scene.add(this.mesh);this.skin=skin;
     const tex=(data,rows)=>{const t=new T.DataTexture(data,wide,rows,T.RGBAFormat,T.FloatType);t.needsUpdate=true;return t;};
     this.node=tex(skin.nodes,skin.nodeRows);this.cell=tex(skin.cells,skin.cellRows);
@@ -156,6 +156,23 @@ export class Model{
     }
     this.fixed=tex(fixed,rows);this.power=new Float32Array(40).fill(1);
     this.fires=[0,1,2,3].map(()=>new T.Vector4());
+  }
+  // Views share the geometry, so each picks its own open bays before drawing.
+  show(stage){
+    this.mesh.material=[stage.hullMaterial];this.shade.material=[stage.depthMaterial];
+    const {s,skin}=this,open=skin.bays,see=new Uint8Array(s.bays);
+    for(let b=0;b<s.bays;b++)if(open[b])for(let k=b-1;k<=b+1;k++)if(k>=0&&k<s.bays)see[k]=1;
+    this.triangles=0;
+    for(const g of [this.geometry.hull,this.geometry.shade]){
+      const r=g.userData.range;g.clearGroups();
+      let [from,n]=r[0];
+      for(let b=0;b<s.bays;b++)if(see[b]){
+        const [o,c]=r[b+1];
+        if(o===from+n)n+=c;else{g.addGroup(from,n,0);from=o;n=c;}
+      }
+      g.addGroup(from,n,0);
+      if(g===this.geometry.hull)this.triangles=g.groups.reduce((t,k)=>t+k.count/3,0);
+    }
   }
   upload(){this.node.needsUpdate=true;this.cell.needsUpdate=true;}
   bind(u){

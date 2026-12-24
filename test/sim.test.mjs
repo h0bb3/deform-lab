@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {buildHull,merge} from '../src/structure.js';
+import {Sim} from '../src/sim.js';
+import {Skin} from '../src/skin.js';
+import {LiveRun,BakedRun} from '../src/runs.js';
+import {ChunkRun} from '../src/chunks.js';
+import {scenarios} from '../src/scenarios.js';
+
+const hull=def=>merge((def?.hulls??[{design:'ship'}]).map(h=>buildHull({design:h.design,tier:'low'})));
+const plain={strength:1,ductility:1,energy:1};
+const total=a=>a.reduce((x,y)=>x+y,0);
+const push=sim=>{const p=[0,0,0];for(let i=0;i<sim.N;i++)for(let c=0;c<3;c++)p[c]+=sim.m[i]*sim.v[i*3+c];return p;};
+const finite=run=>{for(let i=0;i<run.N*3;i++)if(!Number.isFinite(run.x[i]))return false;return true;};
+
+test('a hull left alone stays whole and still',()=>{
+  const s=hull(),sim=new Sim(s);sim.advance(480);
+  assert.equal(sim.tears,0);
+  let most=0;for(let i=0;i<sim.N*3;i++)most=Math.max(most,Math.abs(sim.x[i]-s.rest[i]));
+  assert.ok(most<.01,`moved ${most} m`);
+});
+for(const name of ['strike','twist','reactor'])test(name+' tears the hull and keeps its mass',()=>{
+  const def=scenarios[name],s=hull(def),run=new LiveRun(s,def,plain),mass=total([...run.sim.m.subarray(0,run.sim.N)]);
+  run.to(6);
+  assert.ok(run.sim.tears>20,`${run.sim.tears} tears`);assert.ok(finite(run));
+  assert.ok(Math.abs(total([...run.sim.m.subarray(0,run.sim.N)])/mass-1)<1e-6);
+});
+test('two hulls that meet keep their momentum, and stick more than they bounce',()=>{
+  const def=scenarios.collision,s=hull(def),run=new LiveRun(s,def,plain),{sim}=run;
+  const mass=total([...sim.m.subarray(0,sim.N)]),before=push(sim);
+  // Speed at which the two whole hulls close in on each other.
+  const cut=s.hulls[1].firstNode,speed=()=>{let a=0,b=0,A=0,B=0;for(let i=0;i<sim.N;i++){const m=sim.m[i];if(sim.origin[i]<cut){a+=m*sim.v[i*3];A+=m;}else{b+=m*sim.v[i*3];B+=m;}}return a/A-b/B;};
+  const closing=speed();run.to(8);const after=push(sim),left=speed();
+  for(let c=0;c<3;c++)assert.ok(Math.abs(after[c]-before[c])/mass<.05,`drift ${(after[c]-before[c])/mass} m/s`);
+  assert.ok(left<closing*.75&&left>-closing*.15,`closing ${closing.toFixed(1)} m/s, then ${left.toFixed(1)}`);
+});
+test('the same start gives the same wreck',()=>{
+  const go=()=>{const def=scenarios.reactor,run=new LiveRun(hull(def),def,plain);run.to(2);return run;};
+  const a=go(),b=go();assert.equal(a.sim.tears,b.sim.tears);assert.deepEqual(a.sim.x.subarray(0,a.N*3),b.sim.x.subarray(0,b.N*3));
+});
+test('a stronger hull tears less',()=>{
+  const def=scenarios.reactor,go=strength=>{const r=new LiveRun(hull(def),def,{...plain,strength});r.to(2);return r.sim.tears;};
+  const weak=go(.6),strong=go(2.5);assert.ok(strong<weak,`${strong} against ${weak}`);
+});
+test('time runs backwards from the tape',()=>{
+  const def=scenarios.strike,run=new LiveRun(hull(def),def,plain);
+  run.to(1);const then=run.x.slice(0,run.N*3),n=run.N;run.to(3);run.to(1);
+  assert.equal(run.N>=n,true);let most=0;for(let i=0;i<n*3;i++)most=Math.max(most,Math.abs(run.x[i]-then[i]));
+  assert.ok(most<1.5,`off by ${most.toFixed(2)} m`);
+});
+test('baked playback follows the solver',()=>{
+  const def=scenarios.strike,s=hull(def),live=new LiveRun(s,def,plain),baked=new BakedRun(s,def,plain);
+  while(!baked.bake(1e9));live.to(2);baked.to(2);
+  let sum=0;const n=Math.min(live.N,baked.N);for(let i=0;i<n*3;i++)sum+=(live.x[i]-baked.x[i])**2;
+  assert.ok(Math.sqrt(sum/n)<2,`rms ${Math.sqrt(sum/n).toFixed(2)} m`);
+});
+for(const name in scenarios)for(const bent of [false,true])test(`${bent?'bent':'rigid'} sections play ${name}`,()=>{
+  const def=scenarios[name],s=hull(def),run=new ChunkRun(s,def,{...plain,bent}),skin=new Skin(s,run.N);
+  for(const t of [-1,0,.5,2,6]){run.to(t);assert.ok(finite(run),`t=${t}`);skin.pose({x:run.x,q:run.q,N:run.N,origin:run.origin,heat:run.heat});}
+  assert.ok(skin.opened.length>10);
+  for(const v of skin.nodes)if(!Number.isFinite(v))assert.fail('bone is not a number');
+});
