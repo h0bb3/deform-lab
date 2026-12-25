@@ -15,10 +15,33 @@ const push=sim=>{const p=[0,0,0];for(let i=0;i<sim.N;i++)for(let c=0;c<3;c++)p[c
 const finite=run=>{for(let i=0;i<run.N*3;i++)if(!Number.isFinite(run.x[i]))return false;return true;};
 
 test('a hull left alone stays whole and still',()=>{
-  const s=hull(),sim=new Sim(s);sim.advance(480);
-  assert.equal(sim.tears,0);
-  let most=0;for(let i=0;i<sim.N*3;i++)most=Math.max(most,Math.abs(sim.x[i]-s.rest[i]));
-  assert.ok(most<.01,`moved ${most} m`);
+  for(const design of ['ship','spine']){
+    const s=merge([buildHull({design,tier:'low'})]),sim=new Sim(s);sim.advance(480);
+    assert.equal(sim.tears,0,`${design} tore at rest`);
+    let most=0;for(let i=0;i<sim.N*3;i++)most=Math.max(most,Math.abs(sim.x[i]-s.rest[i]));
+    assert.ok(most<.01,`${design} moved ${most} m`);
+  }
+});
+test('collision tears only after impact, independent of step chunking, and rewound tear count matches events',()=>{
+  const def=scenarios.collision,s=hull(def);
+  const runWith=chunks=>{
+    const r=new LiveRun(s,def,plain);
+    let left=720,i=0;
+    while(left>0){const k=Math.min(left,chunks[i++%chunks.length]);r.run(k);left-=k;}
+    return r;
+  };
+  const a=runWith([1,3,5,7,2,11]),b=runWith([16]),c=runWith([48]);
+  const first=a.sim.events.find(e=>e.type==='tear');
+  assert.ok(first,'expected a tear event');
+  assert.ok(first.time>=a.sim.firstHit,`first tear ${first.time} before impact ${a.sim.firstHit}`);
+  assert.equal(a.sim.tears,b.sim.tears);assert.equal(a.sim.tears,c.sim.tears);
+  assert.equal(b.sim.events[0].time,first.time);assert.equal(c.sim.events[0].time,first.time);
+  assert.deepEqual(a.sim.x.subarray(0,a.sim.N*3),b.sim.x.subarray(0,b.sim.N*3));
+  assert.deepEqual(a.sim.x.subarray(0,a.sim.N*3),c.sim.x.subarray(0,c.sim.N*3));
+  const atFirst=Math.ceil((first.time+1e-6)*1000)/1000;
+  b.to(atFirst);
+  const exact=b.sim.events.filter(e=>e.time<=atFirst+1e-9).length;
+  assert.equal(b.tears,exact);assert.ok(exact>=1&&exact<b.sim.tears);
 });
 for(const name of ['strike','twist','reactor'])test(name+' tears the hull and keeps its mass',()=>{
   const def=scenarios[name],s=hull(def),run=new LiveRun(s,def,plain),mass=total([...run.sim.m.subarray(0,run.sim.N)]);

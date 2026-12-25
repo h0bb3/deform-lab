@@ -39,8 +39,8 @@ export class Sim{
       for(let j=0;j<6;j++){
         const n=i*6+j,a=this.q[i*4+pairs[j][0]],b=this.q[i*4+pairs[j][1]],l=dist(a,b);
         this.a[n]=a;this.b[n]=b;this.L[n]=this.L0[n]=l;
-        const k=(this.m[a]+this.m[b])*.5*sound*sound/(l*l)*.45;
-        this.soft[n]=1/(k*hh);
+        const k=l<1e-6?0:(this.m[a]+this.m[b])*.5*sound*sound/(l*l)*.45;
+        this.soft[n]=l<1e-6?0:1/(k*hh);
         this.y[n]=this.y0[n]=.0028*strength*grain;
         this.tear[n]=1+(j<4?.2:.34)*ductility*(.7+.6*this.r());
       }
@@ -74,6 +74,7 @@ export class Sim{
     this.torn=[];this.events=[];this.tears=0;
     this.fields=[];       // forces, called once for each step
     this.touch=null;      // contact radius, when bodies can meet
+    this.contactAt=0;
     this.hits=0;
   }
   // Move a whole hull into place before the clock starts.
@@ -81,8 +82,10 @@ export class Sim{
     for(let i=0;i<this.N;i++)if(this.body[i]===body)fn(this.x,this.v,i*3);
   }
   advance(steps){
-    if(this.touch)this.findPairs(steps);
-    for(let i=0;i<steps;i++)this.tick();
+    for(let i=0;i<steps;i++){
+      if(this.touch&&this.contactAt++%4===0)this.findPairs(4);
+      this.tick();
+    }
   }
   tick(){
     const {x,p,v,f,w,N}=this,h=step;
@@ -107,6 +110,7 @@ export class Sim{
     const back=this.sweep++&1;
     for(let n=0;n<B;n++){
       const i=back?B-1-n:n;
+      if(L0[i]<1e-6)continue;
       const m=a[i],o=b[i],j=m*3,k=o*3;
       const dx=x[k]-x[j],dy=x[k+1]-x[j+1],dz=x[k+2]-x[j+2];
       const l=Math.sqrt(dx*dx+dy*dy+dz*dz)+1e-9;

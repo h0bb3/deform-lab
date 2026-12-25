@@ -50,7 +50,8 @@
   <button id="play" type="button" aria-label="Pause"></button>
   <button id="again" type="button">Replay</button>
   <button id="share" type="button" aria-label="Copy link">Copy link</button>
-  <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time">
+  <div id="timeline"><input id="time" type="range" min="0" max="1000" value="0" aria-label="Time"><span id="tearMark" aria-hidden="true" hidden></span></div>
+  <button id="firstTear" type="button" hidden></button>
   <output id="clock"></output>
   <div id="pace" role="radiogroup" aria-label="Pace"><button type="button" role="radio" data-pace="real">Real time</button><button type="button" role="radio" data-pace="cinematic">Cinematic</button></div>
   <output id="fps"></output>

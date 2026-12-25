@@ -65,7 +65,12 @@ export class LiveRun{
       const ap=a.p,bp=b.p;
       for(let j=0;j<this.p.length;j++)this.p[j]=ap[j]+(bp[j]-ap[j])*f;
     }
-    this.N=N;this.q=b.q;this.tears=t<=0?0:b.tears;
+    this.N=N;this.q=b.q;this.tears=t<=0?0:this.tearsAt(t);
+  }
+  tearsAt(t){
+    const ev=this.sim.events;let lo=0,hi=ev.length;
+    while(lo<hi){const m=(lo+hi)>>1;if(ev[m].time<=t+1e-9)lo=m+1;else hi=m;}
+    return lo;
   }
   live(){const {sim,gas}=this;return {t:this.ticks*step,N:sim.N,x:sim.x,tears:sim.tears,heat:Uint8Array.from(sim.heat.subarray(0,sim.N),h=>h*255),p:gas?gas.p:null,q:sim.q};}
   get pose(){return this;}

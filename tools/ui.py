@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import sys
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -116,6 +116,78 @@ def share(b):
     single_line=pp.evaluate('[...document.querySelectorAll("footer button")].filter(e=>e.offsetParent).every(e=>e.getBoundingClientRect().height<=48)')
     check('landscape phone 667x375 keeps Real time on one line with no overflow',pp.evaluate(wide)==0 and rows(pp)==1 and single_line)
     pctx.close()
+def tear(b):
+    """Jump to the first tear in Slow collision, follow hull strength and length, keep timeline steady on drag, and check mobile layouts."""
+    ctx=b.new_context(viewport={'width':1440,'height':810},permissions=['clipboard-read','clipboard-write'])
+    p=ctx.new_page();note(p,'tear');p.goto(url+'?scene=collision&tech=live&with=bent&t=2.5&detail=low');p.wait_for_function('window.lab')
+    settle(p)
+    before=p.evaluate("({at:lab.firstTear(),btn:firstTear.hidden,mark:tearMark.hidden,cur:firstTear.getAttribute('aria-current'),text:firstTear.textContent,tears:lab.views[0].run.tears})")
+    check('first tear control and mark appear after collision tears',before['at'] is not None and not before['btn'] and not before['mark'] and before['cur'] is None and before['tears']>10)
+    p.click('#firstTear');a=settle(p)
+    after=p.evaluate("({cur:firstTear.getAttribute('aria-current'),tears:lab.views[0].run.tears,url:location.href,fine:fine.textContent})")
+    check(f'jump pauses both techniques at first tear ({a["clock"]}, {after["tears"]} tears)',not a['play'] and a['tech']==['live','bent'] and all(abs(v-before['at'])<1e-6 for v in [a['t'],*a['runs']]) and after['cur']=='time' and 0<after['tears']<before['tears'] and f't={round(before["at"],3):g}' in after['url'])
+    # Reopening a copied link at the first tear lands on the exact same tick with the same tear count.
+    p.click('#share');p.wait_for_timeout(100);clip=p.evaluate('navigator.clipboard.readText()')
+    p2=ctx.new_page();note(p2,'tear-link');p2.goto(clip);p2.wait_for_function('window.lab');b2=settle(p2)
+    check('copied first-tear link reopens paused at first tear with same tear count',not b2['play'] and all(abs(v-before['at'])<1e-6 for v in [b2['t'],*b2['runs']]) and p2.evaluate("lab.firstTear()===lab.state.t&&firstTear.getAttribute('aria-current')==='time'&&lab.views[0].run.tears") == after['tears'])
+    p2.close()
+    # Playing from the start (live frame-rate steps), pressing T, and opening the link must land on the exact same tear.
+    for qs in ('scene=collision&tech=live&with=bent&detail=low','scene=collision&tech=live&with=bent&detail=low&strength=25'):
+        p3=ctx.new_page();note(p3,'play-tear');p3.goto(url+'?'+qs);p3.wait_for_function('window.lab')
+        p3.wait_for_function('lab.firstTear()!==null&&lab.state.t>lab.firstTear()+0.2',timeout=30000)
+        p3.keyboard.press('t');settle(p3)
+        played=p3.evaluate("({at:lab.firstTear(),t:lab.state.t,tears:lab.views[0].run.tears,link:lab.link(true)})")
+        p4=ctx.new_page();note(p4,'reopen-played');p4.goto(played['link']);p4.wait_for_function('window.lab');settle(p4)
+        reopened=p4.evaluate("({at:lab.firstTear(),t:lab.state.t,tears:lab.views[0].run.tears,cur:firstTear.getAttribute('aria-current')})")
+        check(f'played->T->link matches exact first tear ({qs}, {played["at"]} vs {reopened["at"]})',played['at']==reopened['at'] and abs(reopened['t']-played['at'])<1e-6 and reopened['tears']==played['tears']>0 and reopened['cur']=='time')
+        p4.close();p3.close()
+    # Dragging the timeline past the first tear must not shrink the track under the pointer.
+    pd=ctx.new_page();note(pd,'drag-desk');pd.goto(url+'?scene=collision&tech=live&with=bent&detail=low&t=0');pd.wait_for_function('window.lab');settle(pd)
+    box=pd.locator('#timeline').bounding_box()
+    pd.mouse.move(box['x']+box['width']*0.07,box['y']+box['height']/2);pd.mouse.down()
+    pd.mouse.move(box['x']+box['width']*0.16,box['y']+box['height']/2,steps=10)
+    pd.wait_for_function('lab.firstTear()!==null&&lab.goal===null',timeout=30000)
+    during=pd.evaluate("({w:timeline.getBoundingClientRect().width,btn:firstTear.hidden,mark:tearMark.hidden})")
+    pd.mouse.up();pd.wait_for_timeout(100)
+    released=pd.evaluate("({btn:firstTear.hidden,mark:tearMark.hidden})")
+    check(f'desktop drag keeps timeline width steady until release ({box["width"]:.0f} vs {during["w"]:.0f})',abs(during['w']-box['width'])<0.5 and during['btn'] and not during['mark'] and not released['btn'])
+    pd.close()
+    # Length slider scales the displayed time on the button to match the clock.
+    slide(p,'size',75);p.wait_for_timeout(120)
+    scaled=p.evaluate("({clock:clock.textContent,text:firstTear.textContent})")
+    check(f'length scales first-tear time ({scaled})',scaled['clock'] in scaled['text'] and scaled['clock']!=a['clock'])
+    slide(p,'size',50);p.wait_for_timeout(100)
+    # Changing strength resets the hull and follows the new hull's own first tear.
+    slide(p,'strength',100);p.wait_for_timeout(260)
+    check('strength change clears old first tear on rebuild',p.evaluate("firstTear.hidden&&tearMark.hidden"))
+    p.wait_for_function("lab.firstTear()!==null&&lab.state.t>lab.firstTear()+0.3",timeout=30000)
+    strong_at=p.evaluate("lab.firstTear()")
+    p.click('#firstTear');s=settle(p)
+    check(f'stronger hull jumps to its own first tear ({strong_at:.3f} vs {before["at"]:.3f})',strong_at!=before['at'] and not s['play'] and all(abs(v-strong_at)<1e-6 for v in [s['t'],*s['runs']]))
+    # Switching to Rigid + Bent hides the first-tear control.
+    p.click('#techniques button[data-tech=rigid]');p.wait_for_timeout(200)
+    check('Rigid + Bent hides first-tear control',p.evaluate("firstTear.hidden&&tearMark.hidden"))
+    ctx.close()
+    # Phone 390, 360 and landscape 667x375: visible first-tear button fits with zero overflow, and drag stays steady.
+    rows=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True)
+    pp=pctx.new_page();note(pp,'phone-tear');pp.goto(url+'?scene=collision&tech=live&with=bent&t=0&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pbox=pp.locator('#timeline').bounding_box()
+    pp.mouse.move(pbox['x']+pbox['width']*0.07,pbox['y']+pbox['height']/2);pp.mouse.down()
+    pp.mouse.move(pbox['x']+pbox['width']*0.18,pbox['y']+pbox['height']/2,steps=8)
+    pp.wait_for_function('lab.firstTear()!==null&&lab.goal===null',timeout=30000)
+    pduring=pp.evaluate("({w:timeline.getBoundingClientRect().width,btn:firstTear.hidden,mark:tearMark.hidden})")
+    pp.mouse.up();pp.wait_for_timeout(100)
+    check(f'phone 390 drag keeps timeline width steady until release ({pbox["width"]:.0f} vs {pduring["w"]:.0f})',abs(pduring['w']-pbox['width'])<0.5 and pduring['btn'] and not pduring['mark'] and not pp.evaluate('firstTear.hidden'))
+    check('phone 390 with first tear fits 2 rows with no overflow',not pp.evaluate('firstTear.hidden') and pp.evaluate(wide)==0 and rows(pp)==2)
+    pp.tap('#firstTear');m=settle(pp)
+    check('phone 390 tap jumps both techniques to first tear',not m['play'] and abs(m['t']-pp.evaluate('lab.firstTear()'))<1e-6 and m['runs'][0]==m['runs'][1])
+    pp.set_viewport_size({'width':360,'height':740});pp.wait_for_timeout(200)
+    check('phone 360 with first tear fits 2 rows with no overflow',pp.evaluate(wide)==0 and rows(pp)==2)
+    pp.set_viewport_size({'width':667,'height':375});pp.wait_for_timeout(200)
+    single_line=pp.evaluate('[...document.querySelectorAll("footer button")].filter(e=>e.offsetParent).every(e=>e.getBoundingClientRect().height<=48)')
+    check('landscape 667x375 with first tear fits 1 row with no overflow',pp.evaluate(wide)==0 and rows(pp)==1 and single_line)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -159,5 +231,6 @@ with sync_playwright() as pw:
     if 'side' in parts:moment(b,(844,390),50,**touch)
     if 'again' in parts:again(b)
     if 'share' in parts:share(b)
+    if 'tear' in parts:tear(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)
