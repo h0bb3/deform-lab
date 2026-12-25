@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import sys
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -313,6 +313,111 @@ def hull(b):
     check('phone 390 tap Reset hull restores defaults and clears URL',pm['disabled'] and pm['outs']==['1.2 km','1.00×','20 %','1.00×'] and 'size=' not in pm['search'] and 'strength=' not in pm['search'] and pp.evaluate(wide)==0)
     pp.screenshot(path='shots/hull-phone-disabled.png')
     pctx.close()
+def idle(b):
+    """Stop rendering when paused and settled or hidden, and wake immediately on any interaction."""
+    hook="""()=>{
+      window._c={render:0,pose:0,upload:0};
+      const R=lab.stage.render.bind(lab.stage);
+      lab.stage.render=(...a)=>{window._c.render++;return R(...a);};
+      window._hookViews=()=>{
+        for(const v of lab.views){
+          if(!v.skin._h){const P=v.skin.pose.bind(v.skin);v.skin.pose=(...a)=>{window._c.pose++;return P(...a);};v.skin._h=1;}
+          if(!v.model._h){const U=v.model.upload.bind(v.model);v.model.upload=(...a)=>{window._c.upload++;return U(...a);};v.model._h=1;}
+        }
+      };
+      window._hookViews();
+    }"""
+    reset="()=>{window._hookViews();window._c={render:0,pose:0,upload:0};}"
+    counts="()=>({...window._c})"
+    def quiet(page,ms=900):
+        page.evaluate(reset);page.wait_for_timeout(ms);return page.evaluate(counts)
+    p=b.new_page(viewport={'width':1440,'height':810});note(p,'idle')
+    p.goto(url+'?scene=reactor&t=1.2');p.wait_for_function('window.lab');settle(p)
+    p.wait_for_timeout(1200);p.evaluate(hook)
+    q0=quiet(p,1000)
+    check(f'paused ?scene=reactor&t=1.2 renders 0 at rest ({q0})',q0=={'render':0,'pose':0,'upload':0})
+    p.screenshot(path='shots/idle-desk-rest.png')
+    # Camera drag wakes immediately, then returns to 0.
+    p.evaluate(reset)
+    p.mouse.move(500,400);p.mouse.down();p.mouse.move(620,360,steps=4);p.mouse.up()
+    p.wait_for_timeout(120);c_drag=p.evaluate(counts)
+    check(f'camera drag wakes immediately ({c_drag})',c_drag['render']>0)
+    q_drag=quiet(p,700)
+    check(f'camera drag returns to 0 at rest ({q_drag})',q_drag=={'render':0,'pose':0,'upload':0})
+    # Wheel zoom & Reset camera wake immediately, then settle to 0.
+    p.evaluate(reset);p.mouse.move(500,400);p.mouse.wheel(0,-120);p.wait_for_timeout(120);c_wh=p.evaluate(counts)
+    check(f'wheel zoom wakes immediately ({c_wh})',c_wh['render']>0)
+    check('wheel zoom settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    p.evaluate(reset);p.click('#home');p.wait_for_timeout(120);c_hm=p.evaluate(counts)
+    check(f'Reset camera wakes immediately ({c_hm})',c_hm['render']>0)
+    check('Reset camera settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    # Time step (+ / -) wakes immediately and settles back to 0.
+    p.evaluate(reset);p.click('#stepFwd');settle(p);c_st=p.evaluate(counts)
+    check(f'step + wakes immediately ({c_st})',c_st['render']>0 and c_st['pose']>0 and c_st['upload']>0)
+    p.wait_for_timeout(800);check('step + settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    p.evaluate(reset);p.click('#stepBack');settle(p);c_sb=p.evaluate(counts)
+    check(f'step - wakes immediately ({c_sb})',c_sb['render']>0 and c_sb['pose']>0 and c_sb['upload']>0)
+    p.wait_for_timeout(800);check('step - settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    # Show strain wakes immediately, updates visuals, and settles after exposure adapts.
+    p.evaluate(reset);p.check('#stress');p.wait_for_timeout(80);c_str=p.evaluate(counts)
+    check(f'Show strain wakes immediately ({c_str})',c_str['render']>0)
+    p.wait_for_timeout(1100);q_str=quiet(p,700)
+    check(f'Show strain settles to 0 ({q_str})',q_str=={'render':0,'pose':0,'upload':0})
+    p.screenshot(path='shots/idle-desk-strain.png')
+    p.uncheck('#stress');p.wait_for_timeout(1100);check('Show strain off settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    # H key and resize wake immediately and settle to 0.
+    p.evaluate('document.activeElement?.blur()')
+    p.evaluate(reset);p.keyboard.press('h');p.wait_for_timeout(120);c_h=p.evaluate(counts)
+    check(f'H key wakes immediately ({c_h})',p.evaluate("document.body.classList.contains('plain')") and c_h['render']>0)
+    check('H key settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    p.keyboard.press('h');p.wait_for_timeout(120)
+    p.evaluate(reset);p.set_viewport_size({'width':1280,'height':720});p.wait_for_timeout(120);c_rs=p.evaluate(counts)
+    check(f'resize wakes immediately ({c_rs})',c_rs['render']>0)
+    check('resize settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    # Compare with + First tear wake and settle to 0.
+    p.check('#compare');settle(p);p.wait_for_timeout(1100)
+    check('Compare with settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    p.evaluate(reset);p.click('#firstTear');settle(p);c_ft=p.evaluate(counts)
+    check(f'First tear wakes immediately ({c_ft})',c_ft['render']>0)
+    p.wait_for_timeout(1100);check('First tear settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    p.uncheck('#compare');settle(p)
+    # Playing renders continuously, hidden tab stops rendering, visible tab resumes.
+    p.click('#play');p.wait_for_timeout(100);p.evaluate(reset);p.wait_for_timeout(400);c_play=p.evaluate(counts)
+    check(f'playing renders normally ({c_play})',c_play['render']>=10 and c_play['pose']>=10)
+    p.evaluate("(()=>{let h=true;Object.defineProperty(document,'hidden',{configurable:true,get:()=>h});window._setHidden=v=>{h=v;document.dispatchEvent(new Event('visibilitychange'));};window._setHidden(true);})()")
+    p.wait_for_timeout(100);q_hid=quiet(p,600)
+    check(f'hidden tab stops rendering while playing ({q_hid})',q_hid=={'render':0,'pose':0,'upload':0})
+    p.evaluate("window._setHidden(false)");p.wait_for_timeout(400);c_vis=p.evaluate(counts)
+    check(f'visible tab resumes playback ({c_vis})',c_vis['render']>=10)
+    p.click('#play');p.wait_for_timeout(1200)
+    check('Pause after playback settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    # End of clip stops rendering automatically.
+    p.goto(url+'?scene=reactor&tech=bent&detail=low&t=14.8');p.wait_for_function('window.lab');settle(p)
+    p.click('#play');p.wait_for_function('!lab.state.playing',timeout=15000);p.wait_for_timeout(1000);p.evaluate(hook)
+    q_end=quiet(p,700)
+    check(f'finished clip renders 0 at rest ({q_end})',q_end=={'render':0,'pose':0,'upload':0})
+    # test mode lab.seek and lab.draw still render directly.
+    p.goto(url+'?test&scene=reactor&detail=low');p.wait_for_function('window.lab');p.evaluate(hook)
+    p.evaluate('lab.seek(1.2)');c_sk=p.evaluate(counts)
+    p.evaluate(reset);p.evaluate('lab.draw(0)');c_dr=p.evaluate(counts)
+    check(f'lab.seek and lab.draw unchanged ({c_sk}, {c_dr})',c_sk['render']==1 and c_dr['render']==1 and c_dr['pose']==1 and c_dr['upload']==1)
+    p.close()
+    # Phone 390: paused link rests at 0, Controls drawer + step wake cleanly and settle back to 0.
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True)
+    pp=pctx.new_page();note(pp,'phone-idle')
+    pp.goto(url+'?scene=reactor&t=1.2');pp.wait_for_function('window.lab');settle(pp)
+    pp.wait_for_timeout(1200);pp.evaluate(hook)
+    pq0=quiet(pp,900)
+    check(f'phone 390 ?scene=reactor&t=1.2 renders 0 at rest ({pq0})',pq0=={'render':0,'pose':0,'upload':0} and pp.evaluate(wide)==0)
+    pp.screenshot(path='shots/idle-phone-390.png')
+    pp.evaluate(reset);pp.tap('#more');pp.wait_for_timeout(200);pc_m=pp.evaluate(counts)
+    check(f'phone 390 Controls open wakes ({pc_m})',pc_m['render']>0)
+    check('phone 390 Controls open settles to 0',quiet(pp,600)=={'render':0,'pose':0,'upload':0})
+    pp.tap('#more');pp.wait_for_timeout(200)
+    pp.evaluate(reset);pp.tap('#stepFwd');settle(pp);pc_s=pp.evaluate(counts)
+    check(f'phone 390 step + wakes ({pc_s})',pc_s['render']>0 and pc_s['pose']>0)
+    pp.wait_for_timeout(800);check('phone 390 step + settles to 0',quiet(pp,700)=={'render':0,'pose':0,'upload':0})
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -359,5 +464,6 @@ with sync_playwright() as pw:
     if 'tear' in parts:tear(b)
     if 'step' in parts:step(b)
     if 'hull' in parts:hull(b)
+    if 'idle' in parts:idle(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)
