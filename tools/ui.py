@@ -476,9 +476,17 @@ def panel(b):
     # Landscape phone 844x390: Close button, Escape from inner control, #note left of drawer, zero overflow.
     pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(250)
     pp.tap('#more');pp.wait_for_timeout(350)
-    land_info=pp.evaluate("(()=>{const cb=closePanel.getBoundingClientRect(),pn=panel.getBoundingClientRect();return {open:document.body.classList.contains('open'),exp:more.getAttribute('aria-expanded'),cbVis:closePanel.offsetParent!==null&&cb.height>=36,cbTop:cb.top>=pn.top-1&&cb.bottom<=pn.top+60}})()")
+    land_info=pp.evaluate("(()=>{const cb=closePanel.getBoundingClientRect(),pn=panel.getBoundingClientRect();return {open:document.body.classList.contains('open'),exp:more.getAttribute('aria-expanded'),cbVis:closePanel.offsetParent!==null&&cb.height>=36&&cb.top>=0,cbTop:cb.top>=pn.top-1&&cb.bottom<=pn.top+60}})()")
     check(f'landscape 844x390 open shows Close button and active Controls ({land_info})',land_info['open'] and land_info['exp']=='true' and land_info['cbVis'] and land_info['cbTop'] and pp.evaluate(wide)==0 and rows(pp)==1)
     pp.screenshot(path='shots/panel-phone-landscape-open.png')
+    # Verify landscape Close button stays on screen with real-phone safe-area insets (bottom + top).
+    cdp=pctx.new_cdp_session(pp)
+    cdp.send('Emulation.setSafeAreaInsetsOverride',{'insets':{'top':12,'bottom':21,'left':0,'right':0}})
+    pp.wait_for_timeout(120)
+    sa=pp.evaluate("(()=>{const cb=closePanel.getBoundingClientRect(),pn=panel.getBoundingClientRect();return {pnTop:Math.round(pn.top),cbTop:Math.round(cb.top),cbH:Math.round(cb.height)}})()")
+    cdp.send('Emulation.setSafeAreaInsetsOverride',{'insets':{'top':0,'bottom':0,'left':0,'right':0}})
+    pp.wait_for_timeout(80)
+    check(f'landscape 844x390 with safe-area insets keeps Close fully on screen ({sa})',sa['pnTop']>=11 and sa['cbTop']>=12 and sa['cbH']>=36)
     # Verify #note stays left of open drawer in landscape (no collision).
     pp.evaluate("note.hidden=false;note.textContent='Solving to 1.2 s'")
     land_note=pp.evaluate("note.getBoundingClientRect().right<=panel.getBoundingClientRect().left+1")
@@ -489,10 +497,10 @@ def panel(b):
     pp.tap('#more');pp.wait_for_timeout(350)
     pp.focus('#quality');pp.keyboard.press('Escape');pp.wait_for_timeout(350)
     check('landscape 844x390 Escape from inner select closes drawer and returns focus to #more',pp.evaluate("!document.body.classList.contains('open')&&more.getAttribute('aria-expanded')==='false'&&document.activeElement===more"))
-    # Resizing an open mobile drawer up to desktop clears body.open and hides Close bar cleanly.
-    pp.tap('#more');pp.wait_for_timeout(300)
+    # Resizing an open mobile drawer up to desktop clears body.open, hides Close bar, and keeps inner control focus.
+    pp.tap('#more');pp.wait_for_timeout(300);pp.focus('#size')
     pp.set_viewport_size({'width':1440,'height':900});pp.wait_for_timeout(200)
-    check('resizing open mobile drawer to desktop clears body.open and hides Close bar',pp.evaluate("!document.body.classList.contains('open')&&more.getAttribute('aria-expanded')==='false'&&closePanel.offsetParent===null&&getComputedStyle(panel).visibility==='visible'&&panel.getBoundingClientRect().width>200"))
+    check('resizing open mobile drawer to desktop clears body.open, hides Close bar, and keeps focus',pp.evaluate("!document.body.classList.contains('open')&&more.getAttribute('aria-expanded')==='false'&&closePanel.offsetParent===null&&getComputedStyle(panel).visibility==='visible'&&panel.getBoundingClientRect().width>200&&document.activeElement===size"))
     pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:

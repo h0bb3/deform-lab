@@ -326,7 +326,7 @@ function closePanel(returnFocus=false){
   document.body.classList.remove('open');
   $('more').setAttribute('aria-expanded','false');
   if(returnFocus&&small.matches&&!document.body.classList.contains('plain'))$('more').focus({preventScroll:true});
-  else if($('panel').contains(document.activeElement))document.activeElement.blur();
+  else if(small.matches&&$('panel').contains(document.activeElement))document.activeElement.blur();
   layout();
 }
 const fingers=new Map();
