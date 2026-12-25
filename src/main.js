@@ -386,29 +386,32 @@ function aim(t,dt,v){
   cam.lookAt(at);void t;
 }
 
-let last=0,frames=0,since=0,fps=0,slow=0,scale=1,fewer=null,goal=null,kept=false,exposureTarget=1,dirty=true,raf=0;
+let last=0,frames=0,since=0,fps=0,slow=0,scale=1,fewer=null,goal=null,kept=false,exposureTarget=1,dirty=true,raf=0,inFrame=false;
 const baking=()=>views.some(v=>v.run.bake&&v.run.ready<1);
 const shaking=()=>shake>0&&state.pace==='cinematic'&&!reducedMotion.matches;
 const active=()=>state.playing||goal!==null||baking()||shaking()||Math.abs(exposureTarget-exposure)>=1e-3;
 function wake(){
   dirty=true;
-  if(!raf&&!test&&!document.hidden&&!stage?.lost&&views.length)raf=requestAnimationFrame(frame);
+  if(!inFrame&&!raf&&!test&&!document.hidden&&!stage?.lost&&views.length)raf=requestAnimationFrame(frame);
 }
 function stopLoop(){
   if(raf){cancelAnimationFrame(raf);raf=0;}
   last=0;frames=0;since=0;
+  $('fps').textContent='–';
 }
 function frame(now){
   raf=0;
   if(document.hidden||stage.lost){stopLoop();return;}
   if(!dirty&&!active()){stopLoop();return;}
-  dirty=false;
-  const dt=last?Math.min(.1,(now-last)/1000):.016;last=now;
-  if(!since)since=now;
-  draw(dt);
-  if(views.length===1&&!state.compare&&dt<.1)tally(views[0].tech,{fps:1/dt});
-  frames++;if(now-since>500){fps=frames*1000/(now-since);frames=0;since=now;meter();}
-  if(dirty||active())raf=requestAnimationFrame(frame);
+  dirty=false;inFrame=true;
+  try{
+    const dt=last?Math.min(.1,(now-last)/1000):.016;last=now;
+    if(!since)since=now;
+    draw(dt);
+    if(views.length===1&&!state.compare&&dt<.1)tally(views[0].tech,{fps:1/dt});
+    frames++;if(now-since>500){fps=frames*1000/(now-since);frames=0;since=now;meter();}
+  }finally{inFrame=false;}
+  if(!document.hidden&&!stage.lost&&(dirty||active()))raf||=requestAnimationFrame(frame);
   else stopLoop();
 }
 function tearSource(){
@@ -671,6 +674,6 @@ try{
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
   window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,link:linkFor,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
-    seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync(false);},draw,sync,rebuild};
+    seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();
 }catch(e){console.error(e);failure('This page needs WebGL 2 with float textures.');}

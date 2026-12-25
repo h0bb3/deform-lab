@@ -335,7 +335,7 @@ def idle(b):
     p.goto(url+'?scene=reactor&t=1.2');p.wait_for_function('window.lab');settle(p)
     p.wait_for_timeout(1200);p.evaluate(hook)
     q0=quiet(p,1000)
-    check(f'paused ?scene=reactor&t=1.2 renders 0 at rest ({q0})',q0=={'render':0,'pose':0,'upload':0})
+    check(f'paused ?scene=reactor&t=1.2 renders 0 at rest ({q0}, fps={p.text_content("#fps")})',q0=={'render':0,'pose':0,'upload':0} and p.text_content('#fps')=='–')
     p.screenshot(path='shots/idle-desk-rest.png')
     # Camera drag wakes immediately, then returns to 0.
     p.evaluate(reset)
@@ -391,6 +391,17 @@ def idle(b):
     check(f'visible tab resumes playback ({c_vis})',c_vis['render']>=10)
     p.click('#play');p.wait_for_timeout(1200)
     check('Pause after playback settles to 0',quiet(p,700)=={'render':0,'pose':0,'upload':0})
+    # Baked playback must never spawn duplicate rAF loops (e.g. when meter() downscales via layout()->wake()).
+    p.goto(url+'?tech=baked');p.wait_for_function('window.lab')
+    p.wait_for_function("document.getElementById('note').hidden&&lab.state.t>0.3",timeout=60000)
+    p.evaluate(hook)
+    bk=p.evaluate("""()=>new Promise(done=>{
+      window._c={render:0,pose:0,upload:0};
+      let ticks=0;
+      const tick=()=>{ticks++;if(ticks===10)dispatchEvent(new Event('resize'));if(ticks>=45)done({ticks,render:window._c.render,fps:document.getElementById('fps').textContent,costs:document.getElementById('costs').textContent});else requestAnimationFrame(tick);};
+      requestAnimationFrame(tick);
+    })""")
+    check(f'baked playback stays at <=1 render/frame with no Infinity ({bk})',bk['render']<=bk['ticks']+1 and 'Infinity' not in bk['costs'] and 'Infinity' not in bk['fps'])
     # End of clip stops rendering automatically.
     p.goto(url+'?scene=reactor&tech=bent&detail=low&t=14.8');p.wait_for_function('window.lab');settle(p)
     p.click('#play');p.wait_for_function('!lab.state.playing',timeout=15000);p.wait_for_timeout(1000);p.evaluate(hook)
