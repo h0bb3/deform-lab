@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import sys
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -188,6 +188,64 @@ def tear(b):
     single_line=pp.evaluate('[...document.querySelectorAll("footer button")].filter(e=>e.offsetParent).every(e=>e.getBoundingClientRect().height<=48)')
     check('landscape 667x375 with first tear fits 1 row with no overflow',pp.evaluate(wide)==0 and rows(pp)==1 and single_line)
     pctx.close()
+def step(b):
+    """Step time forward and backward with buttons and arrow keys in compare and single views, on desktop and phone."""
+    rows=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    ctx=b.new_context(viewport={'width':1440,'height':810})
+    p=ctx.new_page();note(p,'step');p.goto(url+'?scene=collision&tech=live&with=bent&t=2.5&detail=low');p.wait_for_function('window.lab')
+    settle(p);p.click('#firstTear');a=settle(p);at=a['t']
+    p.screenshot(path='shots/step-desk-tear.png')
+    # Button step forward (+0.1 s) in compare mode.
+    p.click('#stepFwd');s1=settle(p);t1=round(at+0.1,3)
+    check(f'button + steps both views +0.1 s ({a["clock"]} -> {s1["clock"]})',not s1['play'] and all(abs(v-t1)<1e-6 for v in [s1['t'],*s1['runs']]) and f't={t1:g}' in p.evaluate('location.search') and s1['clock']!=a['clock'] and p.get_attribute('#firstTear','aria-current') is None)
+    # Shift+ArrowRight (even while button has focus) steps +0.02 s and shows 2 decimals.
+    p.keyboard.press('Shift+ArrowRight');s2=settle(p);t2=round(t1+0.02,3)
+    check(f'Shift+ArrowRight steps both views +0.02 s ({s2["clock"]})',not s2['play'] and all(abs(v-t2)<1e-6 for v in [s2['t'],*s2['runs']]) and f't={t2:g}' in p.evaluate('location.search') and len(s2['clock'].split('.')[1])==4)
+    p.screenshot(path='shots/step-desk-fine.png')
+    # Shift+ArrowLeft steps back -0.02 s, then ArrowLeft steps back -0.1 s to exact first tear.
+    p.keyboard.press('Shift+ArrowLeft');s3=settle(p)
+    check(f'Shift+ArrowLeft steps back -0.02 s ({s3["clock"]})',all(abs(v-t1)<1e-6 for v in [s3['t'],*s3['runs']]) and f't={t1:g}' in p.evaluate('location.search'))
+    p.keyboard.press('ArrowLeft');s4=settle(p)
+    check(f'ArrowLeft returns to exact first tear ({s4["clock"]})',all(abs(v-at)<1e-6 for v in [s4['t'],*s4['runs']]) and p.get_attribute('#firstTear','aria-current')=='time' and f't={at:g}' in p.evaluate('location.search'))
+    # Arrow keys must not step time when a form control or radiogroup has focus.
+    p.focus('#size');p.keyboard.press('ArrowRight');p.wait_for_timeout(120)
+    check('ArrowRight on range input does not step time',abs(p.evaluate('lab.state.t')-at)<1e-6)
+    p.focus('#pace button[data-pace=cinematic]');p.keyboard.press('ArrowLeft');p.wait_for_timeout(120)
+    check('ArrowLeft in pace radiogroup changes pace instead of stepping time',p.evaluate('lab.state.pace')=='real' and abs(p.evaluate('lab.state.t')-at)<1e-6)
+    # Stepping while playing pauses playback and writes t= to URL.
+    p.click('#play');p.wait_for_timeout(250);p.locator('#view').focus();before_step=p.evaluate('lab.state.t')
+    p.keyboard.press('ArrowRight');sp=settle(p)
+    check('ArrowRight while playing pauses and steps forward',not sp['play'] and sp['t']>=before_step+0.09 and sp['runs'][0]==sp['runs'][1] and 't=' in p.evaluate('location.search'))
+    # Single view: clamp at start and end, and disable boundary buttons.
+    p2=ctx.new_page();note(p2,'step-bounds');p2.goto(url+'?scene=reactor&tech=live&detail=low&t=-1.55');p2.wait_for_function('window.lab');settle(p2)
+    p2.click('#stepBack');sb=settle(p2)
+    check('step back clamps at scene start and disables stepBack',abs(sb['t']-(-1.6))<1e-6 and p2.evaluate('stepBack.disabled&&!stepFwd.disabled'))
+    p2.goto(url+'?scene=reactor&tech=bent&detail=low&t=14.95');p2.wait_for_function('window.lab');settle(p2)
+    p2.click('#stepFwd');se=settle(p2)
+    check('step forward clamps at scene end and disables stepFwd',abs(se['t']-15.0)<1e-6 and p2.evaluate('stepFwd.disabled&&!stepBack.disabled'))
+    p2.click('#stepBack');se2=settle(p2)
+    check('step back from end re-enables stepFwd',abs(se2['t']-14.9)<1e-6 and p2.evaluate('!stepFwd.disabled&&!stepBack.disabled'))
+    p2.close();ctx.close()
+    # Phone 390, 360 and landscape 667x375: tap step buttons cleanly, no overflow, good target size.
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True)
+    pp=pctx.new_page();note(pp,'phone-step');pp.goto(url+'?scene=collision&tech=live&with=bent&t=2.5&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.tap('#firstTear');pa=settle(pp)
+    pp.tap('#stepFwd');pb=settle(pp);pt1=round(pa['t']+0.1,3)
+    pp.screenshot(path='shots/step-phone-390.png')
+    play_row2=lambda page:page.evaluate('play.getBoundingClientRect().top>=timeline.getBoundingClientRect().bottom-1')
+    check('phone 390 tap + steps both views and updates URL',not pb['play'] and all(abs(v-pt1)<1e-6 for v in [pb['t'],*pb['runs']]) and f't={pt1:g}' in pp.evaluate('location.search') and pp.evaluate(wide)==0 and rows(pp)==2 and play_row2(pp))
+    pp.tap('#stepBack');pc=settle(pp)
+    check('phone 390 tap − steps back to first tear',all(abs(v-pa['t'])<1e-6 for v in [pc['t'],*pc['runs']]) and pp.get_attribute('#firstTear','aria-current')=='time')
+    min_h=pp.evaluate('Math.min(stepBack.getBoundingClientRect().height,stepFwd.getBoundingClientRect().height)')
+    check(f'phone 390 step buttons target height >= 32px ({min_h:.0f})',min_h>=32)
+    pp.set_viewport_size({'width':360,'height':740});pp.wait_for_timeout(200)
+    pp.screenshot(path='shots/step-phone-360.png')
+    check('phone 360 with step + first tear fits 2 rows with no overflow',pp.evaluate(wide)==0 and rows(pp)==2 and play_row2(pp))
+    pp.set_viewport_size({'width':667,'height':375});pp.wait_for_timeout(200)
+    pp.screenshot(path='shots/step-phone-667.png')
+    single_line=pp.evaluate('[...document.querySelectorAll("footer button")].filter(e=>e.offsetParent).every(e=>e.getBoundingClientRect().height<=48)')
+    check('landscape 667x375 with step + first tear fits 1 row with no overflow',pp.evaluate(wide)==0 and rows(pp)==1 and single_line)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -232,5 +290,6 @@ with sync_playwright() as pw:
     if 'again' in parts:again(b)
     if 'share' in parts:share(b)
     if 'tear' in parts:tear(b)
+    if 'step' in parts:step(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

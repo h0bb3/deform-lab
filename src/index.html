@@ -52,7 +52,7 @@
   <button id="share" type="button" aria-label="Copy link">Copy link</button>
   <div id="timeline"><input id="time" type="range" min="0" max="1000" value="0" aria-label="Time"><span id="tearMark" aria-hidden="true" hidden></span></div>
   <button id="firstTear" type="button" hidden></button>
-  <output id="clock"></output>
+  <div id="step" role="group" aria-label="Step time"><button id="stepBack" type="button" aria-label="Step back 0.1 s" title="Step back 0.1 s (←, Shift+← for 0.02 s)">−</button><output id="clock"></output><button id="stepFwd" type="button" aria-label="Step forward 0.1 s" title="Step forward 0.1 s (→, Shift+→ for 0.02 s)">+</button></div>
   <div id="pace" role="radiogroup" aria-label="Pace"><button type="button" role="radio" data-pace="real">Real time</button><button type="button" role="radio" data-pace="cinematic">Cinematic</button></div>
   <output id="fps"></output>
   <button id="more" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
