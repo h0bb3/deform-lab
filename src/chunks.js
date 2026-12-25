@@ -3,7 +3,7 @@ import {random,smooth,clamp} from './util.js';
 import {place} from './scenarios.js';
 
 // The cheap end. A hull is cut beforehand into a dozen sections and each gets
-// one rigid transform, as in Armada today. "Bent" adds what a vertex shader
+// one rigid transform (matching Armada's December 2026 formula). "Bent" adds what a vertex shader
 // could do with the same few numbers: sections let go one by one as the wave
 // arrives, stretch before they part, and stay bent, flared and twisted.
 const V=(...a)=>new Vector3(...a);

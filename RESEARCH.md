@@ -45,7 +45,7 @@ The times are only distance divided by speed, to show the order of things. They 
 
 | Technique | Good at | Weak at | For a big hull |
 |---|---|---|---|
-| Rigid pieces | Almost free | Boxes | What Armada does today |
+| Rigid pieces | Almost free | Boxes | Baseline (Armada's Dec 2026 formula) |
 | Pieces that bend in the shader | Almost free, reads as metal | Does not react to where it was hit | **Best value.** Bent sections here |
 | [Shape matching](https://matthias-research.github.io/pages/publications/MeshlessDeformations_SIG05.pdf) | Stable, simple, soft shapes | No real stress, so no true tear lines | Possible for a dozen pieces |
 | Springs or beams that yield and break | Folds, dents, hanging strips | Needs many small steps | Live plates here |

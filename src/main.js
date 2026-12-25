@@ -13,8 +13,8 @@ import {clamp,mix,smooth} from './util.js';
 
 const $=id=>document.getElementById(id),query=new URLSearchParams(location.search);
 const techniques={
-  rigid:{name:'Rigid sections',short:'Rigid',line:'As in Armada today: a dozen stiff pieces'},
-  bent:{name:'Bent sections',short:'Bent',line:'Same pieces, bent and released in turn'},
+  rigid:{name:'Rigid sections',short:'Rigid',line:'A dozen pieces that stay stiff'},
+  bent:{name:'Bent sections',short:'Bent',line:'Pieces that bend before they part'},
   baked:{name:'Baked',short:'Baked',line:'Solved once, then played back'},
   live:{name:'Live plates',short:'Live',line:'Every plate stretches, buckles and tears'},
 };

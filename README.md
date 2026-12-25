@@ -9,7 +9,7 @@ Four things happen to the hull: a reactor blast, a broken back, a runaway drive 
 | | |
 |---|---|
 | **Rigid sections** | A dozen stiff pieces. The reference |
-| **Bent sections** | The same pieces, bent and released in turn. Almost free |
+| **Bent sections** | Pieces bent before they part and released in turn. Almost free |
 | **Baked** | The full solve, done once and played back |
 | **Live plates** | Up to 4,956 plates that stretch, buckle and tear, solved as you watch |
 
