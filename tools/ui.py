@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import sys
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -429,6 +429,71 @@ def idle(b):
     check(f'phone 390 step + wakes ({pc_s})',pc_s['render']>0 and pc_s['pose']>0)
     pp.wait_for_timeout(800);check('phone 390 step + settles to 0',quiet(pp,700)=={'render':0,'pose':0,'upload':0})
     pctx.close()
+def panel(b):
+    """Mobile Controls drawer: Close button, Escape key, focus return, active Controls button, and desktop no-op."""
+    rows=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    # Desktop 1440x900: Close button hidden, panel always visible, Escape does not interfere.
+    p=b.new_page(viewport={'width':1440,'height':900});note(p,'panel-desk')
+    p.goto(url+'?scene=reactor&t=1.2&detail=low');p.wait_for_function('window.lab');settle(p)
+    desk_hidden=p.evaluate("getComputedStyle(panelBar).display==='none'&&closePanel.offsetParent===null&&more.offsetParent===null&&getComputedStyle(panel).visibility==='visible'&&panel.getBoundingClientRect().width>200")
+    check('desktop 1440x900 hides mobile Close bar and keeps sidebar visible',desk_hidden)
+    p.focus('#size');p.keyboard.press('Escape');p.wait_for_timeout(100)
+    check('desktop Escape leaves focus on control and sidebar untouched',p.evaluate("document.activeElement===size&&getComputedStyle(panel).visibility==='visible'&&!document.body.classList.contains('open')"))
+    p.screenshot(path='shots/panel-desk.png')
+    p.close()
+    # Portrait phone 390x844: Close button, Escape from controls, active #more styling, idle wake, and scroll stickiness.
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True)
+    pp=pctx.new_page();note(pp,'panel-portrait')
+    pp.goto(url+'?scene=reactor&t=1.2&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.wait_for_timeout(1000)
+    pp.evaluate("(()=>{window._renders=0;const R=lab.stage.render.bind(lab.stage);lab.stage.render=(...a)=>{window._renders++;return R(...a);};})()")
+    more_idle=pp.evaluate("({bg:getComputedStyle(more).backgroundColor,sh:getComputedStyle(more).boxShadow,exp:more.getAttribute('aria-expanded')})")
+    pp.tap('#more');pp.wait_for_timeout(350)
+    open_info=pp.evaluate("(()=>{const cb=closePanel.getBoundingClientRect(),pn=panel.getBoundingClientRect();return {open:document.body.classList.contains('open'),exp:more.getAttribute('aria-expanded'),bg:getComputedStyle(more).backgroundColor,sh:getComputedStyle(more).boxShadow,cbVis:closePanel.offsetParent!==null&&cb.height>=44,cbTop:cb.top>=pn.top-1&&cb.bottom<=pn.top+70,text:closePanel.textContent.trim()}})()")
+    check(f'phone 390 open shows Close button and active Controls highlight ({open_info})',open_info['open'] and open_info['exp']=='true' and open_info['cbVis'] and open_info['cbTop'] and open_info['text']=='Close' and open_info['sh']!=more_idle['sh'] and open_info['bg']!=more_idle['bg'] and pp.evaluate(wide)==0 and rows(pp)==2)
+    pp.screenshot(path='shots/panel-phone-portrait-open.png')
+    # Sticky Close bar stays visible when panel is scrolled.
+    pp.evaluate("panel.scrollTop=300");pp.wait_for_timeout(100)
+    sticky_ok=pp.evaluate("(()=>{const cb=closePanel.getBoundingClientRect(),pn=panel.getBoundingClientRect();return panel.scrollTop>100&&cb.top>=pn.top-1&&cb.bottom<=pn.top+70})()")
+    check('phone 390 Close bar stays pinned while panel scrolls',sticky_ok)
+    # Close button closes drawer, wakes paused render, and returns focus to #more.
+    pp.evaluate("window._renders=0")
+    pp.tap('#closePanel');pp.wait_for_timeout(350)
+    after_close=pp.evaluate("({open:document.body.classList.contains('open'),exp:more.getAttribute('aria-expanded'),focus:document.activeElement===more,renders:window._renders})")
+    check(f'phone 390 Close button closes drawer, returns focus to #more, and wakes render ({after_close})',not after_close['open'] and after_close['exp']=='false' and after_close['focus'] and after_close['renders']>0 and pp.evaluate(wide)==0)
+    pp.screenshot(path='shots/panel-phone-portrait-closed.png')
+    # Reopen, focus a control inside #panel, press Escape -> closes, wakes render, returns focus to #more.
+    pp.tap('#more');pp.wait_for_timeout(350)
+    pp.focus('#size');pp.evaluate("window._renders=0")
+    pp.keyboard.press('Escape');pp.wait_for_timeout(350)
+    after_esc=pp.evaluate("({open:document.body.classList.contains('open'),exp:more.getAttribute('aria-expanded'),focus:document.activeElement===more,renders:window._renders})")
+    check(f'phone 390 Escape from inner slider closes drawer, returns focus to #more, and wakes render ({after_esc})',not after_esc['open'] and after_esc['exp']=='false' and after_esc['focus'] and after_esc['renders']>0)
+    # Compact 360x740 stays in 2 footer rows with active Controls highlight and zero overflow.
+    pp.set_viewport_size({'width':360,'height':740});pp.wait_for_timeout(200)
+    pp.tap('#more');pp.wait_for_timeout(300)
+    check('phone 360 open drawer stays in 2 footer rows with zero overflow',pp.evaluate("document.body.classList.contains('open')&&closePanel.offsetParent!==null") and pp.evaluate(wide)==0 and rows(pp)==2)
+    pp.tap('#closePanel');pp.wait_for_timeout(300)
+    # Landscape phone 844x390: Close button, Escape from inner control, #note left of drawer, zero overflow.
+    pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(250)
+    pp.tap('#more');pp.wait_for_timeout(350)
+    land_info=pp.evaluate("(()=>{const cb=closePanel.getBoundingClientRect(),pn=panel.getBoundingClientRect();return {open:document.body.classList.contains('open'),exp:more.getAttribute('aria-expanded'),cbVis:closePanel.offsetParent!==null&&cb.height>=36,cbTop:cb.top>=pn.top-1&&cb.bottom<=pn.top+60}})()")
+    check(f'landscape 844x390 open shows Close button and active Controls ({land_info})',land_info['open'] and land_info['exp']=='true' and land_info['cbVis'] and land_info['cbTop'] and pp.evaluate(wide)==0 and rows(pp)==1)
+    pp.screenshot(path='shots/panel-phone-landscape-open.png')
+    # Verify #note stays left of open drawer in landscape (no collision).
+    pp.evaluate("note.hidden=false;note.textContent='Solving to 1.2 s'")
+    land_note=pp.evaluate("note.getBoundingClientRect().right<=panel.getBoundingClientRect().left+1")
+    pp.evaluate("note.hidden=true")
+    check('landscape 844x390 #note stays left of open drawer',land_note)
+    pp.tap('#closePanel');pp.wait_for_timeout(350)
+    check('landscape 844x390 Close button closes drawer and returns focus to #more',pp.evaluate("!document.body.classList.contains('open')&&more.getAttribute('aria-expanded')==='false'&&document.activeElement===more"))
+    pp.tap('#more');pp.wait_for_timeout(350)
+    pp.focus('#quality');pp.keyboard.press('Escape');pp.wait_for_timeout(350)
+    check('landscape 844x390 Escape from inner select closes drawer and returns focus to #more',pp.evaluate("!document.body.classList.contains('open')&&more.getAttribute('aria-expanded')==='false'&&document.activeElement===more"))
+    # Resizing an open mobile drawer up to desktop clears body.open and hides Close bar cleanly.
+    pp.tap('#more');pp.wait_for_timeout(300)
+    pp.set_viewport_size({'width':1440,'height':900});pp.wait_for_timeout(200)
+    check('resizing open mobile drawer to desktop clears body.open and hides Close bar',pp.evaluate("!document.body.classList.contains('open')&&more.getAttribute('aria-expanded')==='false'&&closePanel.offsetParent===null&&getComputedStyle(panel).visibility==='visible'&&panel.getBoundingClientRect().width>200"))
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -476,5 +541,6 @@ with sync_playwright() as pw:
     if 'step' in parts:step(b)
     if 'hull' in parts:hull(b)
     if 'idle' in parts:idle(b)
+    if 'panel' in parts:panel(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

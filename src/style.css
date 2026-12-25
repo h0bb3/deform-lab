@@ -16,6 +16,7 @@ h1{font-size:19px;font-weight:600;margin:0 0 6px}
 #scenes button[aria-pressed=true]{color:var(--ink);font-weight:600}
 #scenes button[aria-pressed=true]::before{content:"";display:inline-block;width:8px;height:8px;margin-right:9px;background:var(--hot);transform:translateY(-1px)}
 #panel{position:fixed;right:0;top:0;bottom:60px;width:296px;padding:18px 20px;background:var(--pane);overflow:auto;scrollbar-width:thin}
+#panelBar{display:none}
 section+section{margin-top:20px}
 h2{font-size:14px;font-weight:600;margin:0 0 8px}
 #techniques{display:grid;gap:2px}
@@ -47,7 +48,7 @@ tr.now th{color:var(--hot)}
 .off label{color:var(--dim)}.off input{opacity:.35;cursor:default}
 #legend{margin:0 0 6px;color:#c9c8c3;font-size:13px}#legend i{display:inline-block;width:10px;height:10px;margin:0 5px 0 0}#legend i+i,#legend i:not(:first-child){margin-left:10px}
 .press{background:#4aa8ff}.pull{background:#ff8a2a}.torn{background:#fff3c4}
-#measure:not(:disabled):hover,#resetHull:not([aria-disabled=true]):hover,#home:hover,#again:hover,#play:hover,#more:hover,#share:hover,#firstTear:hover,#step button:not([aria-disabled=true]):hover{background:#ffffff14}
+#measure:not(:disabled):hover,#resetHull:not([aria-disabled=true]):hover,#home:hover,#again:hover,#play:hover,#more:hover,#closePanel:hover,#share:hover,#firstTear:hover,#step button:not([aria-disabled=true]):hover{background:#ffffff14}
 footer button{white-space:nowrap}
 #share{min-width:86px}
 #share.copied{color:var(--hot)}
@@ -103,8 +104,13 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   #clock{min-width:54px;padding:0 4px;font-size:13px}
   #fps{order:-1;min-width:44px;font-size:12px}
   footer button{min-height:44px}#pace{margin:0 auto}#again{padding:0 5px}#share{padding:0 5px;min-width:48px}#pace button{padding:0 6px}#more{display:block;padding:0 5px}
+  #more[aria-expanded=true]{color:var(--ink);background:#f07a351c;box-shadow:inset 0 -2px var(--hot);border-radius:4px 4px 0 0}
+  #more[aria-expanded=true]:hover{background:#f07a352c}
   #play{width:34px}
-  #panel{top:auto;left:0;width:auto;bottom:calc(104px + env(safe-area-inset-bottom));max-height:58vh;transform:translateY(130%);visibility:hidden;transition:transform .22s ease-out,visibility .22s}
+  #panel{top:auto;left:0;width:auto;bottom:calc(104px + env(safe-area-inset-bottom));max-height:58vh;padding:0 20px 18px;scroll-padding-top:64px;transform:translateY(130%);visibility:hidden;transition:transform .22s ease-out,visibility .22s}
+  #panelBar{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;margin:0 -20px 14px;padding:6px 20px;background:#0a0d11;border-bottom:1px solid var(--line)}
+  #panelBar .panelTitle{font-size:14px;font-weight:600;color:var(--dim)}
+  #closePanel{min-height:44px;padding:0 12px;border:1px solid #ffffff30;color:var(--ink)}
   body.open #panel{transform:none;visibility:visible}
   body.open #scenes,body.open #split{visibility:hidden}
   #split{inset:0 0 calc(104px + env(safe-area-inset-bottom)) 0}
@@ -144,7 +150,9 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   #play{width:36px}
   #share{padding:0 6px;min-width:44px}#pace button{padding:0 6px}#again,#more{padding:0 6px}
   #scenes{bottom:calc(56px + env(safe-area-inset-bottom))}
-  #panel{bottom:calc(56px + env(safe-area-inset-bottom));left:auto;width:340px;max-height:calc(100vh - 56px)}
+  #panel{bottom:calc(56px + env(safe-area-inset-bottom));left:auto;width:340px;max-height:calc(100vh - 56px);scroll-padding-top:52px}
+  #panelBar{margin:0 -20px 10px;padding:4px 20px}
+  #closePanel{min-height:36px}
   #split{bottom:calc(56px + env(safe-area-inset-bottom))}
   #split b{bottom:58px}
   body.open #note{left:calc((100vw - 340px)/2);top:45%}
