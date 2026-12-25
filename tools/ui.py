@@ -263,7 +263,7 @@ def step(b):
     pctx.close()
 def hull(b):
     """Reset hull sliders and strike point with one click, keeping non-hull settings intact, on desktop and phone."""
-    info="()=>({size:lab.state.size,strength:lab.state.strength,ductility:lab.state.ductility,energy:lab.state.energy,speed:lab.state.speed,stress:lab.state.stress,pace:lab.state.pace,compare:lab.state.compare,other:lab.state.other,outs:[sizeOut.textContent,strengthOut.textContent,ductilityOut.textContent,energyOut.textContent],src:[...lab.scenarios[lab.state.scene].source],disabled:resetHull.disabled,playing:lab.state.playing,t:lab.state.t,search:location.search})"
+    info="()=>({size:lab.state.size,strength:lab.state.strength,ductility:lab.state.ductility,energy:lab.state.energy,speed:lab.state.speed,stress:lab.state.stress,pace:lab.state.pace,compare:lab.state.compare,other:lab.state.other,outs:[sizeOut.textContent,strengthOut.textContent,ductilityOut.textContent,energyOut.textContent],src:[...lab.scenarios[lab.state.scene].source],disabled:resetHull.getAttribute('aria-disabled')==='true',playing:lab.state.playing,t:lab.state.t,search:location.search})"
     p=b.new_page(viewport={'width':1440,'height':810});note(p,'hull')
     p.goto(url+'?detail=low');p.wait_for_function('window.lab');p.wait_for_timeout(150)
     d0=p.evaluate(info)
@@ -273,17 +273,19 @@ def hull(b):
     check('modified URL enables Reset hull',not d1['disabled'] and d1['size']==80 and d1['strength']==25)
     p.locator('#resetHull').scroll_into_view_if_needed();p.wait_for_timeout(100)
     p.screenshot(path='shots/hull-desk-active.png')
-    p.click('#resetHull');p.wait_for_timeout(200)
+    # Space twice on focused Reset hull resets, keeps focus, and must not pause playback.
+    p.focus('#resetHull');p.keyboard.press('Space');p.wait_for_timeout(100);p.keyboard.press('Space');p.wait_for_timeout(150)
     d2=p.evaluate(info)
-    check('Reset hull restores defaults, restarts and clears URL params',d2['disabled'] and d2['playing'] and d2['t']<0 and d2['outs']==['1.2 km','1.00×','20 %','1.00×'] and all(d2[k]==50 for k in('size','strength','ductility','energy')) and d2['src']==[-95,4,6] and all(k+'=' not in d2['search'] for k in('size','strength','ductility','energy','at','t')) and 'detail=low' in d2['search'])
+    kept_focus=p.evaluate('document.activeElement===resetHull')
+    check('Space twice on Reset hull restores defaults, keeps focus, stays playing and clears URL params',kept_focus and d2['disabled'] and d2['playing'] and d2['t']<0 and d2['outs']==['1.2 km','1.00×','20 %','1.00×'] and all(d2[k]==50 for k in('size','strength','ductility','energy')) and d2['src']==[-95,4,6] and all(k+'=' not in d2['search'] for k in('size','strength','ductility','energy','at','t')) and 'detail=low' in d2['search'])
     p.screenshot(path='shots/hull-desk-disabled.png')
     # Strike point moved via ?at= alone enables Reset hull, and switching to a non-movable scene disables it.
     p.goto(url+'?scene=reactor&at=120,10,10&detail=low');p.wait_for_function('window.lab');p.wait_for_timeout(200)
-    check('moved strike point (?at=) enables Reset hull',not p.evaluate('resetHull.disabled') and p.evaluate("new URLSearchParams(location.search).get('at')")=='120,10,10')
+    check('moved strike point (?at=) enables Reset hull',p.evaluate("resetHull.getAttribute('aria-disabled')===null") and p.evaluate("new URLSearchParams(location.search).get('at')")=='120,10,10')
     p.click('#scenes button[data-scene=twist]');p.wait_for_timeout(150)
-    check('switching to non-movable scene with default sliders disables Reset hull',p.evaluate('resetHull.disabled'))
+    check('switching to non-movable scene with default sliders disables Reset hull',p.evaluate("resetHull.getAttribute('aria-disabled')==='true'"))
     p.click('#scenes button[data-scene=reactor]');p.wait_for_timeout(150)
-    check('returning to scene with moved strike point re-enables Reset hull',not p.evaluate('resetHull.disabled'))
+    check('returning to scene with moved strike point re-enables Reset hull',p.evaluate("resetHull.getAttribute('aria-disabled')===null"))
     p.click('#resetHull');p.wait_for_timeout(200)
     d3=p.evaluate(info)
     check('Reset hull restores homeSource and clears at=',d3['disabled'] and d3['src']==[-95,4,6] and 'at=' not in d3['search'])
@@ -304,7 +306,7 @@ def hull(b):
     pp.goto(url+'?scene=reactor&size=80&strength=25&detail=low');pp.wait_for_function('window.lab');pp.wait_for_timeout(250)
     pp.tap('#more');pp.wait_for_timeout(450)
     pp.locator('#resetHull').scroll_into_view_if_needed();pp.wait_for_timeout(150)
-    check('phone 390 Reset hull enabled and zero overflow',not pp.evaluate('resetHull.disabled') and pp.evaluate(wide)==0)
+    check('phone 390 Reset hull enabled and zero overflow',pp.evaluate("resetHull.getAttribute('aria-disabled')===null") and pp.evaluate(wide)==0)
     pp.screenshot(path='shots/hull-phone-active.png')
     pp.tap('#resetHull');pp.wait_for_timeout(250)
     pm=pp.evaluate(info)

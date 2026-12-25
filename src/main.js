@@ -552,7 +552,7 @@ function sync(){
   const used=[state.tech,...(state.compare?[state.other]:[])],off={strength:used.every(t=>t==='rigid'),ductility:used.every(t=>t==='rigid'||t==='bent')};
   for(const k in off){$(k).disabled=off[k];$(k).parentElement.classList.toggle('off',off[k]);if(off[k])$(k+'Out').textContent='not used here';}
   const hullBtn=$('resetHull');
-  hullBtn.disabled=!hullChanged();
+  if(hullChanged())hullBtn.removeAttribute('aria-disabled');else hullBtn.setAttribute('aria-disabled','true');
   hullBtn.title=def.movable?'Reset hull sliders and strike point':'Reset hull sliders';
   $('legend').hidden=!state.stress;
   $('play').classList.toggle('paused',!state.playing);$('play').setAttribute('aria-label',state.playing?'Pause':'Play');
