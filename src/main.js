@@ -191,8 +191,23 @@ function retake(){
   const used=[state.tech,...(state.compare?[state.other]:[])],now=JSON.stringify(params());
   rebuild(views.filter(v=>used.includes(v.tech)&&v.load===now));sync();
 }
+function sourceMoved(scene=state.scene){
+  const def=scenarios[scene],base=homeSource[scene];
+  return Boolean(def.movable&&def.source.some((v,i)=>Math.abs(v-base[i])>.05));
+}
+function hullChanged(){
+  return state.size!==50||state.strength!==50||state.ductility!==50||state.energy!==50||sourceMoved();
+}
+function resetHull(){
+  if(!hullChanged())return;
+  clearTimeout(pending);
+  state.size=state.strength=state.ductility=state.energy=50;
+  scenarios[state.scene].source=[...homeSource[state.scene]];
+  restart();
+  pushUrl(true);
+}
 function linkFor(includeTime=false){
-  const u=new URL(location.href),q=new URLSearchParams(),def=scenarios[state.scene],base=homeSource[state.scene];
+  const u=new URL(location.href),q=new URLSearchParams(),def=scenarios[state.scene];
   if(state.scene!=='reactor')q.set('scene',state.scene);
   if(state.tech!=='live'||state.compare)q.set('tech',state.tech);
   if(state.compare)q.set('with',state.other);
@@ -204,7 +219,7 @@ function linkFor(includeTime=false){
   if(state.pace!=='cinematic')q.set('pace',state.pace);
   if(state.stress)q.set('stress','1');
   if(state.quality!=='auto')q.set('detail',state.quality);
-  if(def.movable&&def.source.some((v,i)=>Math.abs(v-base[i])>.05))q.set('at',def.source.map(v=>+v.toFixed(1)).join(','));
+  if(sourceMoved())q.set('at',def.source.map(v=>+v.toFixed(1)).join(','));
   if(includeTime){
     const moment=clamp(goal??state.t,def.pace[0][0],def.end);
     q.set('t',String(+moment.toFixed(3)));
@@ -252,6 +267,7 @@ async function copyLink(){
   copyTimer=setTimeout(()=>{btn.textContent=shareLabel();btn.setAttribute('aria-label','Copy link');btn.classList.remove('copied');$('announced').textContent='';},1800);
 }
 function restart(at=null,digits=1){
+  clearTimeout(pending);
   const def=scenarios[state.scene];
   if(fewer){tier=fewer;fewer=null;for(const k in costs)delete costs[k];}
   shake=0;clockDigits=digits;
@@ -535,6 +551,9 @@ function sync(){
   // Sliders that do nothing for the chosen technique say so.
   const used=[state.tech,...(state.compare?[state.other]:[])],off={strength:used.every(t=>t==='rigid'),ductility:used.every(t=>t==='rigid'||t==='bent')};
   for(const k in off){$(k).disabled=off[k];$(k).parentElement.classList.toggle('off',off[k]);if(off[k])$(k+'Out').textContent='not used here';}
+  const hullBtn=$('resetHull');
+  hullBtn.disabled=!hullChanged();
+  hullBtn.title=def.movable?'Reset hull sliders and strike point':'Reset hull sliders';
   $('legend').hidden=!state.stress;
   $('play').classList.toggle('paused',!state.playing);$('play').setAttribute('aria-label',state.playing?'Pause':'Play');
   const st=fmtStep(STEP),ft=fmtStep(FINE_STEP);
@@ -583,7 +602,7 @@ function wire(){
   addEventListener('pointercancel',endScrub);
   $('time').oninput=e=>{const d=scenarios[state.scene];clockDigits=1;state.playing=false;kept=false;goal=d.pace[0][0]+e.target.value/1000*(d.end-d.pace[0][0]);sync();};
   $('more').onclick=()=>{const o=document.body.classList.toggle('open');$('more').setAttribute('aria-expanded',o);layout();};
-  $('measure').onclick=measure;$('home').onclick=controls;
+  $('measure').onclick=measure;$('resetHull').onclick=resetHull;$('home').onclick=controls;
   addEventListener('keydown',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return;
     if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!e.defaultPrevented&&(e.target.id==='time'||(!e.target.matches('input,select,textarea')&&!e.target.isContentEditable&&!e.target.closest('[role="radiogroup"]')))){
@@ -620,7 +639,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,controls,link:linkFor,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,link:linkFor,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   if(!test)requestAnimationFrame(frame);

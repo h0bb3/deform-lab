@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import sys
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -261,6 +261,56 @@ def step(b):
     single_line=pp.evaluate('[...document.querySelectorAll("footer button")].filter(e=>e.offsetParent).every(e=>e.getBoundingClientRect().height<=48)')
     check('landscape 667x375 with step + first tear fits 1 row with no overflow',pp.evaluate(wide)==0 and rows(pp)==1 and single_line)
     pctx.close()
+def hull(b):
+    """Reset hull sliders and strike point with one click, keeping non-hull settings intact, on desktop and phone."""
+    info="()=>({size:lab.state.size,strength:lab.state.strength,ductility:lab.state.ductility,energy:lab.state.energy,speed:lab.state.speed,stress:lab.state.stress,pace:lab.state.pace,compare:lab.state.compare,other:lab.state.other,outs:[sizeOut.textContent,strengthOut.textContent,ductilityOut.textContent,energyOut.textContent],src:[...lab.scenarios[lab.state.scene].source],disabled:resetHull.disabled,playing:lab.state.playing,t:lab.state.t,search:location.search})"
+    p=b.new_page(viewport={'width':1440,'height':810});note(p,'hull')
+    p.goto(url+'?detail=low');p.wait_for_function('window.lab');p.wait_for_timeout(150)
+    d0=p.evaluate(info)
+    check('default hull disables Reset hull',d0['disabled'] and d0['outs']==['1.2 km','1.00×','20 %','1.00×'])
+    p.goto(url+'?scene=reactor&size=80&strength=25&detail=low');p.wait_for_function('window.lab');p.wait_for_timeout(200)
+    d1=p.evaluate(info)
+    check('modified URL enables Reset hull',not d1['disabled'] and d1['size']==80 and d1['strength']==25)
+    p.locator('#resetHull').scroll_into_view_if_needed();p.wait_for_timeout(100)
+    p.screenshot(path='shots/hull-desk-active.png')
+    p.click('#resetHull');p.wait_for_timeout(200)
+    d2=p.evaluate(info)
+    check('Reset hull restores defaults, restarts and clears URL params',d2['disabled'] and d2['playing'] and d2['t']<0 and d2['outs']==['1.2 km','1.00×','20 %','1.00×'] and all(d2[k]==50 for k in('size','strength','ductility','energy')) and d2['src']==[-95,4,6] and all(k+'=' not in d2['search'] for k in('size','strength','ductility','energy','at','t')) and 'detail=low' in d2['search'])
+    p.screenshot(path='shots/hull-desk-disabled.png')
+    # Strike point moved via ?at= alone enables Reset hull, and switching to a non-movable scene disables it.
+    p.goto(url+'?scene=reactor&at=120,10,10&detail=low');p.wait_for_function('window.lab');p.wait_for_timeout(200)
+    check('moved strike point (?at=) enables Reset hull',not p.evaluate('resetHull.disabled') and p.evaluate("new URLSearchParams(location.search).get('at')")=='120,10,10')
+    p.click('#scenes button[data-scene=twist]');p.wait_for_timeout(150)
+    check('switching to non-movable scene with default sliders disables Reset hull',p.evaluate('resetHull.disabled'))
+    p.click('#scenes button[data-scene=reactor]');p.wait_for_timeout(150)
+    check('returning to scene with moved strike point re-enables Reset hull',not p.evaluate('resetHull.disabled'))
+    p.click('#resetHull');p.wait_for_timeout(200)
+    d3=p.evaluate(info)
+    check('Reset hull restores homeSource and clears at=',d3['disabled'] and d3['src']==[-95,4,6] and 'at=' not in d3['search'])
+    # Double-click on hull moves strike point, plus non-hull controls stay preserved on reset.
+    p.goto(url+'?scene=strike&with=bent&speed=75&stress=1&pace=real&detail=low');p.wait_for_function('window.lab');p.wait_for_timeout(250)
+    p.mouse.click(280,380);p.wait_for_timeout(70);p.mouse.click(280,380);p.wait_for_timeout(250)
+    dc=p.evaluate(info)
+    check('double-click on hull moves strike point and enables Reset hull',not dc['disabled'] and dc['src']!=[10,8,122] and 'at=' in dc['search'])
+    for k,v in (('size',75),('strength',30),('ductility',80),('energy',65)):slide(p,k,v)
+    p.wait_for_timeout(250)
+    p.click('#resetHull');p.wait_for_timeout(200)
+    d4=p.evaluate(info)
+    check('Reset hull keeps non-hull settings (compare, speed, stress, pace) intact',d4['disabled'] and d4['src']==[10,8,122] and d4['compare'] and d4['other']=='bent' and d4['speed']==75 and d4['stress'] and d4['pace']=='real' and all(k+'=' not in d4['search'] for k in('size','strength','ductility','energy','at')) and 'with=bent' in d4['search'] and 'speed=75' in d4['search'])
+    p.close()
+    # Phone 390: open Controls sheet, verify active/disabled Reset hull and zero overflow.
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True)
+    pp=pctx.new_page();note(pp,'phone-hull')
+    pp.goto(url+'?scene=reactor&size=80&strength=25&detail=low');pp.wait_for_function('window.lab');pp.wait_for_timeout(250)
+    pp.tap('#more');pp.wait_for_timeout(450)
+    pp.locator('#resetHull').scroll_into_view_if_needed();pp.wait_for_timeout(150)
+    check('phone 390 Reset hull enabled and zero overflow',not pp.evaluate('resetHull.disabled') and pp.evaluate(wide)==0)
+    pp.screenshot(path='shots/hull-phone-active.png')
+    pp.tap('#resetHull');pp.wait_for_timeout(250)
+    pm=pp.evaluate(info)
+    check('phone 390 tap Reset hull restores defaults and clears URL',pm['disabled'] and pm['outs']==['1.2 km','1.00×','20 %','1.00×'] and 'size=' not in pm['search'] and 'strength=' not in pm['search'] and pp.evaluate(wide)==0)
+    pp.screenshot(path='shots/hull-phone-disabled.png')
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -306,5 +356,6 @@ with sync_playwright() as pw:
     if 'share' in parts:share(b)
     if 'tear' in parts:tear(b)
     if 'step' in parts:step(b)
+    if 'hull' in parts:hull(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)
