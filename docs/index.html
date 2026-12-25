@@ -54,7 +54,11 @@ tr.now th{color:var(--hot)}
 .off label{color:var(--dim)}.off input{opacity:.35;cursor:default}
 #legend{margin:0 0 6px;color:#c9c8c3;font-size:13px}#legend i{display:inline-block;width:10px;height:10px;margin:0 5px 0 0}#legend i+i,#legend i:not(:first-child){margin-left:10px}
 .press{background:#4aa8ff}.pull{background:#ff8a2a}.torn{background:#fff3c4}
-#measure:hover,#home:hover,#again:hover,#play:hover,#more:hover{background:#ffffff14}
+#measure:hover,#home:hover,#again:hover,#play:hover,#more:hover,#share:hover{background:#ffffff14}
+footer button{white-space:nowrap}
+#share{min-width:86px}
+#share.copied{color:var(--hot)}
+.sr{position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 footer{position:fixed;left:0;right:0;bottom:0;height:60px;padding:0 14px;display:flex;align-items:center;gap:8px;background:var(--pane)}
 #time{flex:1;min-width:60px}
 #play{width:40px;padding:0;display:grid;place-items:center}
@@ -80,9 +84,8 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   #scenes button[aria-pressed=true]::before{display:none}
   #scenes button[aria-pressed=true]{box-shadow:inset 0 -2px var(--hot);border-radius:0}
   footer{height:calc(104px + env(safe-area-inset-bottom));padding:0 10px env(safe-area-inset-bottom);flex-wrap:wrap;align-content:center;gap:0 4px}
-  #time{order:-1;flex:1 1 55%;height:36px}#clock{order:-1}#fps{order:-1;min-width:46px;font-size:12px}
-  footer button{min-height:44px}#pace{margin:0 auto}#again{padding:0 8px}
-  #more{display:block}
+  #time{order:-1;flex:1 1 45%;height:36px}#clock{order:-1}#fps{order:-1;min-width:46px;font-size:12px}
+  footer button{min-height:44px}#pace{margin:0 auto}#again{padding:0 6px}#share{padding:0 6px;min-width:58px}#pace button{padding:0 7px}#more{display:block;padding:0 6px}
   #panel{top:auto;left:0;width:auto;bottom:calc(104px + env(safe-area-inset-bottom));max-height:58vh;transform:translateY(130%);visibility:hidden;transition:transform .22s ease-out,visibility .22s}
   body.open #panel{transform:none;visibility:visible}
   body.open #scenes,body.open #split{visibility:hidden}
@@ -99,7 +102,8 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
 @media (max-height:480px){
   header{right:auto;max-width:44vw}
   footer{height:calc(56px + env(safe-area-inset-bottom));flex-wrap:nowrap}
-  #time{flex:1 1 20%}
+  #time{flex:1 1 60px;min-width:60px}
+  #share{padding:0 8px;min-width:76px}#pace button{padding:0 8px}#again,#more{padding:0 8px}
   #scenes{bottom:calc(56px + env(safe-area-inset-bottom))}
   #panel{bottom:calc(56px + env(safe-area-inset-bottom));left:auto;width:340px;max-height:calc(100vh - 56px)}
   #split{bottom:calc(56px + env(safe-area-inset-bottom))}
@@ -150,6 +154,7 @@ body.plain #note{left:50%;top:45%}
 <footer>
   <button id="play" type="button" aria-label="Pause"></button>
   <button id="again" type="button">Replay</button>
+  <button id="share" type="button" aria-label="Copy link">Copy link</button>
   <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time">
   <output id="clock"></output>
   <div id="pace" role="radiogroup" aria-label="Pace"><button type="button" role="radio" data-pace="real">Real time</button><button type="button" role="radio" data-pace="cinematic">Cinematic</button></div>
@@ -157,6 +162,7 @@ body.plain #note{left:50%;top:45%}
   <button id="more" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
 </footer>
 <p id="note" role="status" hidden></p>
-<script type="module" src="lab.js?v=829195776a2b"></script>
+<span id="announced" class="sr" role="status"></span>
+<script type="module" src="lab.js?v=48a8593b49de"></script>
 </body>
 </html>

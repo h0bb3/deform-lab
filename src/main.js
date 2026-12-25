@@ -18,16 +18,28 @@ const techniques={
   baked:{name:'Baked',short:'Baked',line:'Solved once, then played back'},
   live:{name:'Live plates',short:'Live',line:'Every plate stretches, buckles and tears'},
 };
-const small=matchMedia('(max-width:820px),(max-height:480px)'),touch=matchMedia('(pointer:coarse)').matches;
+const small=matchMedia('(max-width:820px),(max-height:480px)'),narrow=matchMedia('(max-width:560px)'),touch=matchMedia('(pointer:coarse)').matches;
 const pick=(v,list,other)=>list.includes(v)?v:other;
+const techList=Object.keys(techniques);
+const homeSource=Object.fromEntries(Object.entries(scenarios).map(([k,s])=>[k,[...s.source]]));
+const slider=(k,d)=>{const v=query.get(k);return v!==null&&v!==''&&Number.isFinite(+v)?Math.round(clamp(+v,0,100)):d;};
+const startTech=pick(query.get('tech'),techList,'live'),startCompare=query.has('with');
+let startOther=pick(query.get('with'),techList,startTech==='rigid'?'live':'rigid');
+if(startCompare&&startOther===startTech)startOther=startTech==='rigid'?'live':'rigid';
 const state={
   scene:pick(query.get('scene'),Object.keys(scenarios),'reactor'),
-  tech:pick(query.get('tech'),Object.keys(techniques),'live'),
-  other:pick(query.get('with'),Object.keys(techniques),'rigid'),compare:query.has('with'),
-  size:50,strength:50,ductility:50,energy:50,speed:60,
-  pace:query.get('pace')==='real'?'real':'cinematic',stress:false,quality:pick(query.get('detail'),['low','medium','high'],'auto'),
+  tech:startTech,
+  other:startOther,compare:startCompare,
+  size:slider('size',50),strength:slider('strength',50),ductility:slider('ductility',50),energy:slider('energy',50),speed:slider('speed',60),
+  pace:query.get('pace')==='real'?'real':'cinematic',stress:query.has('stress')&&!['0','false'].includes(query.get('stress')),quality:pick(query.get('detail'),['low','medium','high'],'auto'),
   t:-1.6,playing:true,
 };
+const rawAt=query.get('at');
+if(rawAt&&scenarios[state.scene].movable){
+  const a=rawAt.split(',').map(Number);
+  if(a.length===3&&a.every(Number.isFinite))scenarios[state.scene].source=[clamp(a[0],-700,700),clamp(a[1],-200,200),clamp(a[2],-200,200)];
+}
+const rawT=query.get('t'),startAt=rawT!==null&&rawT!==''&&Number.isFinite(+rawT)?clamp(+rawT,scenarios[state.scene].pace[0][0],scenarios[state.scene].end):null;
 const test=query.has('test');
 const params=()=>({strength:2**((state.strength-50)/25),ductility:2**((state.ductility-50)/30),energy:2**((state.energy-50)/25)});
 const metres=()=>Math.round(1200*5**((state.size-50)/50)/10)*10;
@@ -179,9 +191,80 @@ function retake(){
   const used=[state.tech,...(state.compare?[state.other]:[])],now=JSON.stringify(params());
   rebuild(views.filter(v=>used.includes(v.tech)&&v.load===now));sync();
 }
-function restart(){goal=null;kept=false;if(fewer){tier=fewer;fewer=null;for(const k in costs)delete costs[k];}state.t=scenarios[state.scene].pace[0][0];state.playing=true;shake=0;rebuild();sync();}
+function linkFor(includeTime=false){
+  const u=new URL(location.href),q=new URLSearchParams(),def=scenarios[state.scene],base=homeSource[state.scene];
+  if(state.scene!=='reactor')q.set('scene',state.scene);
+  if(state.tech!=='live'||state.compare)q.set('tech',state.tech);
+  if(state.compare)q.set('with',state.other);
+  if(state.size!==50)q.set('size',String(state.size));
+  if(state.strength!==50)q.set('strength',String(state.strength));
+  if(state.ductility!==50)q.set('ductility',String(state.ductility));
+  if(state.energy!==50)q.set('energy',String(state.energy));
+  if(state.speed!==60)q.set('speed',String(state.speed));
+  if(state.pace!=='cinematic')q.set('pace',state.pace);
+  if(state.stress)q.set('stress','1');
+  if(state.quality!=='auto')q.set('detail',state.quality);
+  if(def.movable&&def.source.some((v,i)=>Math.abs(v-base[i])>.05))q.set('at',def.source.map(v=>+v.toFixed(1)).join(','));
+  if(includeTime){
+    const moment=clamp(goal??state.t,def.pace[0][0],def.end);
+    q.set('t',String(+moment.toFixed(3)));
+  }
+  const s=q.toString();
+  u.search=s?'?'+s:'';u.hash='';
+  return u.href;
+}
+let urlTimer=0,urlAt=0,lastUrl='',measuring=false,copyTimer=0;
+function writeUrl(url){
+  if(test||measuring||url===lastUrl)return;
+  clearTimeout(urlTimer);lastUrl=url;urlAt=performance.now();
+  try{history.replaceState(null,'',url);}catch{}
+}
+function pushUrl(immediate=false){
+  if(test||measuring)return;
+  const url=linkFor(!state.playing);
+  if(url===lastUrl)return;
+  clearTimeout(urlTimer);
+  const wait=immediate?0:Math.max(0,150-(performance.now()-urlAt));
+  if(!wait)writeUrl(url);else urlTimer=setTimeout(()=>writeUrl(linkFor(!state.playing)),wait);
+}
+function shareLabel(){return narrow.matches?'Link':'Copy link';}
+async function copyLink(){
+  const url=linkFor(true);
+  if(!state.playing)writeUrl(url);
+  let ok=false;
+  try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(url);ok=true;}}catch{}
+  if(!ok){
+    const prev=document.activeElement;
+    try{
+      const el=document.createElement('textarea');
+      el.value=url;el.setAttribute('readonly','');el.style.cssText='position:fixed;top:-9999px;opacity:0';
+      document.body.append(el);el.select();ok=document.execCommand('copy');el.remove();
+    }catch{}
+    prev?.focus?.({preventScroll:true});
+  }
+  if(!ok)writeUrl(url);
+  clearTimeout(copyTimer);
+  const btn=$('share'),say=ok?'Link copied':'Link updated in address bar';
+  btn.textContent=ok?'Copied':'Use URL';
+  btn.setAttribute('aria-label',say);
+  btn.classList.add('copied');
+  $('announced').textContent=say;
+  copyTimer=setTimeout(()=>{btn.textContent=shareLabel();btn.setAttribute('aria-label','Copy link');btn.classList.remove('copied');$('announced').textContent='';},1800);
+}
+function restart(at=null){
+  const def=scenarios[state.scene];
+  if(fewer){tier=fewer;fewer=null;for(const k in costs)delete costs[k];}
+  shake=0;
+  if(typeof at!=='number'){
+    goal=null;kept=false;state.t=def.pace[0][0];state.playing=true;
+  }else{
+    goal=at;kept=true;state.t=at;state.playing=false;
+    $('time').value=Math.round((at-def.pace[0][0])/(def.end-def.pace[0][0])*1000);
+  }
+  rebuild();sync();
+}
 let pending=0;
-function later(){clearTimeout(pending);pending=setTimeout(restart,180);}
+function later(){clearTimeout(pending);pending=setTimeout(()=>restart(),180);}
 
 function layout(){
   const w=innerWidth,h=innerHeight,most=tier==='low'?1.6:tier==='medium'?1.5:2;
@@ -322,8 +405,9 @@ function draw(dt){
   }else for(const v of views){const got=v.to(t,limit);if(got<t)t=got;}
   if(!kept&&views.length>1&&views[0].run.t!==views[1].run.t)for(const v of views)if(v.run.t>t)v.to(t,limit);
   if(goal!==null){
-    const there=views.every(v=>v.run.t>=goal-1e-6);if(there){goal=null;kept=false;for(const v of views)v.joins=false;}
-    $('note').hidden=there;if(!there&&views.every(v=>(v.run.ready??1)>=1))$('note').textContent=`Solving to ${(goal*metres()/1200).toFixed(1)} s`;
+    const ready=views.every(v=>(v.run.ready??1)>=1),there=ready&&views.every(v=>v.run.t>=goal-1e-6);
+    if(there){goal=null;kept=false;for(const v of views)v.joins=false;}
+    $('note').hidden=there;if(!there&&ready)$('note').textContent=`Solving to ${(goal*metres()/1200).toFixed(1)} s`;
   }
   state.t=t;
   const box=views[0].run,k=orbit.target;let far=300;const go=views[0].off??views[0].drift();
@@ -379,6 +463,7 @@ function sync(){
   document.querySelectorAll('#techniques button').forEach(b=>b.setAttribute('aria-checked',b.dataset.tech===state.tech));
   document.querySelectorAll('#pace button').forEach(b=>b.setAttribute('aria-checked',b.dataset.pace===state.pace));
   $('compare').checked=state.compare;$('other').value=state.other;$('quality').value=state.quality;$('stress').checked=state.stress;
+  for(const k of ['size','strength','ductility','energy','speed'])$(k).value=state[k];
   const p=params(),L=metres();
   $('sizeOut').textContent=L>=1000?(L/1000).toFixed(1)+' km':L+' m';
   $('strengthOut').textContent=p.strength.toFixed(2)+'×';$('ductilityOut').textContent=Math.round(p.ductility*20)+' %';
@@ -390,6 +475,7 @@ function sync(){
   $('legend').hidden=!state.stress;
   $('play').classList.toggle('paused',!state.playing);$('play').setAttribute('aria-label',state.playing?'Pause':'Play');
   readout(state.t);
+  pushUrl();
 }
 function wire(){
   for(const [k,s] of Object.entries(scenarios)){
@@ -415,12 +501,15 @@ function wire(){
   $('quality').onchange=e=>{state.quality=e.target.value;choose();for(const k in costs)delete costs[k];restart();};
   document.querySelectorAll('#pace button').forEach(b=>b.onclick=()=>{state.pace=b.dataset.pace;sync();});
   const toggle=()=>{if(!state.playing&&state.t>=scenarios[state.scene].end-.01){restart();return;}state.playing=!state.playing;if(goal!==null&&!kept){goal=null;$('note').hidden=true;}sync();};
-  $('play').onclick=toggle;$('again').onclick=restart;
+  $('play').onclick=toggle;$('again').onclick=()=>restart();
+  $('share').textContent=shareLabel();
+  narrow.addEventListener('change',()=>{if(!$('share').classList.contains('copied'))$('share').textContent=shareLabel();});
+  $('share').onclick=copyLink;
   $('time').oninput=e=>{const d=scenarios[state.scene];state.playing=false;kept=false;goal=d.pace[0][0]+e.target.value/1000*(d.end-d.pace[0][0]);sync();};
   $('more').onclick=()=>{const o=document.body.classList.toggle('open');$('more').setAttribute('aria-expanded',o);layout();};
   $('measure').onclick=measure;$('home').onclick=controls;
   addEventListener('keydown',e=>{
-    if(e.target.matches('input,select,button'))return;
+    if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,button'))return;
     if(e.key===' '){e.preventDefault();toggle();}
     if(e.key==='r')restart();
     if(e.key==='h'){document.body.classList.toggle('plain');layout();}
@@ -429,13 +518,14 @@ function wire(){
   view.addEventListener('webglcontextlost',e=>{e.preventDefault();stage.lost=true;failure('The graphics card dropped the page. Reload to continue.');});
 }
 async function measure(){
-  const keep={...state};$('measure').disabled=true;
+  const keep={...state};$('measure').disabled=true;measuring=true;
   for(const k in costs)if(k.startsWith(state.scene))delete costs[k];
   for(const k of Object.keys(techniques)){
     $('measure').textContent=`Measuring ${techniques[k].name.toLowerCase()}`;
     Object.assign(state,{tech:k,compare:false,pace:'real',speed:60});restart();state.t=0;
     await new Promise(done=>{const T0=performance.now();const wait=()=>{if(state.t>4||performance.now()-T0>25000)done();else setTimeout(wait,100);};wait();});
   }
+  measuring=false;
   Object.assign(state,{tech:keep.tech,compare:keep.compare,pace:keep.pace,speed:keep.speed});$('measure').disabled=false;$('measure').textContent='Measure all four';restart();
 }
 function choose(){
@@ -446,8 +536,8 @@ function choose(){
 try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
-  wire();controls();restart();
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},restart,controls,get orbit(){return orbit;},tier:()=>tier,
+  wire();controls();restart(startAt);
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},restart,controls,link:linkFor,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   if(!test)requestAnimationFrame(frame);

@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import sys
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -65,6 +65,57 @@ def again(b):
     for size in(50,0,100):
         slide(p,'size',size);p.select_option('#other','live');settle(p);found.append(p.evaluate(wreck));p.uncheck('#compare');settle(p)
     check(f'three hull lengths {[f[0] for f in found]}',found[0]==found[1]==found[2]);p.close()
+def share(b):
+    """Copy a link to a paused comparison and reopen the exact same moment and setup."""
+    snap="()=>({scene:lab.state.scene,tech:lab.views.map(v=>v.tech),compare:lab.state.compare,t:lab.state.t,runs:lab.views.map(v=>v.run.t),play:lab.state.playing,clock:clock.textContent,bar:document.getElementById('time').value,size:lab.state.size,strength:lab.state.strength,ductility:lab.state.ductility,energy:lab.state.energy,speed:lab.state.speed,pace:lab.state.pace,stress:lab.state.stress,quality:lab.state.quality,vals:['size','strength','ductility','energy','speed'].map(k=>+document.getElementById(k).value),url:location.href})"
+    ctx=b.new_context(viewport={'width':1440,'height':810},permissions=['clipboard-read','clipboard-write'])
+    p=ctx.new_page();note(p,'share');p.goto(url+'?detail=low');p.wait_for_function('window.lab')
+    p.click('#scenes button[data-scene=collision]')
+    for k,v in (('size',70),('strength',35),('ductility',65),('energy',60),('speed',75)):slide(p,k,v)
+    p.wait_for_timeout(300);p.check('#stress');p.click('#pace button[data-pace=real]')
+    p.click('#play');slide(p,'time',220);want=p.evaluate('lab.goal')
+    p.locator('#compare').set_checked(True);p.select_option('#other','bent')
+    # Copy while still solving: must capture goal, not an intermediate time.
+    p.click('#share');p.wait_for_timeout(120)
+    clip=p.evaluate('navigator.clipboard.readText()')
+    check('share button confirms copy and updates aria-label',p.text_content('#share')=='Copied' and p.get_attribute('#share','aria-label')=='Link copied' and p.text_content('#announced')=='Link copied')
+    check('copied link carries goal while solving',f't={round(want,3):g}' in clip and 'scene=collision' in clip and 'with=bent' in clip)
+    settle(p);a=p.evaluate(snap)
+    check('address bar reflects paused comparison',f't={round(a["t"],3):g}' in a['url'] and 'with=bent' in a['url'])
+    # Ctrl+R / Meta+R must not trigger restart() or wipe t= before reload.
+    p.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'r',ctrlKey:true,bubbles:true}));window.dispatchEvent(new KeyboardEvent('keydown',{key:'r',metaKey:true,bubbles:true}))")
+    p.wait_for_timeout(100)
+    check('Ctrl+R and Cmd+R keep paused moment and t in URL',not p.evaluate('lab.state.playing') and f't={round(a["t"],3):g}' in p.evaluate('location.search'))
+    # Reopen in a fresh page: must land paused on the same moment with both techniques and all sliders.
+    p2=ctx.new_page();note(p2,'reopen');p2.goto(clip);p2.wait_for_function('window.lab')
+    settle(p2);c=p2.evaluate(snap)
+    same_setup=all(a[k]==c[k] for k in('scene','tech','compare','play','clock','bar','size','strength','ductility','energy','speed','pace','stress','quality','vals'))
+    same_t=all(abs(v-round(want,3))<1e-6 for v in [c['t'],*c['runs']])
+    check(f'reopened link matches paused comparison ({c["clock"]} {c["tech"]})',same_setup and same_t and not c['play'])
+    # Replay drops t= from the address bar and resumes playing.
+    p2.click('#again');p2.wait_for_timeout(250)
+    check('replay clears t from address bar','t=' not in p2.evaluate('location.search') and p2.evaluate('lab.state.playing'))
+    # Baked + live paused link must finish baking and land on goal.
+    p3=ctx.new_page();note(p3,'baked-link');p3.goto(url+'?scene=reactor&tech=baked&with=live&detail=low&t=1.2');p3.wait_for_function('window.lab')
+    settle(p3);d=p3.evaluate(snap)
+    check(f'baked+live link lands paused at 1.2 ({d["runs"]})',not d['play'] and d['tech']==['baked','live'] and all(abs(v-1.2)<1e-6 for v in [d['t'],*d['runs']]))
+    # Duplicate with= and bogus t= degrade cleanly.
+    p4=ctx.new_page();note(p4,'bad-link');p4.goto(url+'?tech=bent&with=bent&t=nope&detail=low');p4.wait_for_function('window.lab');p4.wait_for_timeout(200)
+    check('duplicate with= and invalid t= degrade cleanly',p4.evaluate('lab.views.map(v=>v.tech)')==['bent','rigid'] and p4.evaluate('lab.state.playing'))
+    ctx.close()
+    # Phone 390 and 360: reopened link fits cleanly in 2 footer rows with zero overflow.
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True,permissions=['clipboard-read','clipboard-write'])
+    pp=pctx.new_page();note(pp,'phone-share');pp.goto(clip);pp.wait_for_function('window.lab');settle(pp)
+    rows=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    check('phone 390 link label and no overflow',pp.text_content('#share')=='Link' and pp.evaluate(wide)==0 and rows(pp)==2)
+    pp.tap('#share');pp.wait_for_timeout(120)
+    check('phone 390 tap copies link without wrapping',pp.text_content('#share')=='Copied' and 'scene=collision' in pp.evaluate('navigator.clipboard.readText()') and rows(pp)==2)
+    pp.set_viewport_size({'width':360,'height':740});pp.wait_for_timeout(200)
+    check('phone 360 stays in 2 footer rows with no overflow',pp.evaluate(wide)==0 and rows(pp)==2)
+    pp.set_viewport_size({'width':667,'height':375});pp.wait_for_timeout(200)
+    single_line=pp.evaluate('[...document.querySelectorAll("footer button")].filter(e=>e.offsetParent).every(e=>e.getBoundingClientRect().height<=48)')
+    check('landscape phone 667x375 keeps Real time on one line with no overflow',pp.evaluate(wide)==0 and rows(pp)==1 and single_line)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -107,5 +158,6 @@ with sync_playwright() as pw:
     if 'phone' in parts:moment(b,(390,844),20,**touch)
     if 'side' in parts:moment(b,(844,390),50,**touch)
     if 'again' in parts:again(b)
+    if 'share' in parts:share(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

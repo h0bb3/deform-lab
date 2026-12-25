@@ -49,6 +49,7 @@
 <footer>
   <button id="play" type="button" aria-label="Pause"></button>
   <button id="again" type="button">Replay</button>
+  <button id="share" type="button" aria-label="Copy link">Copy link</button>
   <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time">
   <output id="clock"></output>
   <div id="pace" role="radiogroup" aria-label="Pace"><button type="button" role="radio" data-pace="real">Real time</button><button type="button" role="radio" data-pace="cinematic">Cinematic</button></div>
@@ -56,6 +57,7 @@
   <button id="more" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
 </footer>
 <p id="note" role="status" hidden></p>
+<span id="announced" class="sr" role="status"></span>
 <script type="module" src="lab.js?v=REVISION"></script>
 </body>
 </html>

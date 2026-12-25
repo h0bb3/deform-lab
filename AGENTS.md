@@ -8,6 +8,7 @@ A visual testbed, kept apart from Armada on purpose. **Never change the Armada r
 - Effective sound speed is 2,400 m/s and the step 1/240 s. With 5,000 m/s nothing tore below 4e13 J and it cost twice as much.
 - A plate already free on two sides rarely splits again (`loose` in `src/sim.js`). Without it every wreck ends as confetti.
 - Changing the comparison (*Compare with* or its list) keeps the moment, and pause or play. Replay, a new scene, technique or load starts over.
+- Sharing uses URL query parameters (`scene`, `tech`, `with`, `size`, `strength`, `ductility`, `energy`, `speed`, `pace`, `stress`, `detail`, `at`, `t`). Opening a link with `t` starts paused and solves all views to `goal` with `kept = true` (`slowed/60` steps) so both techniques land on the same moment with playback-matched effects.
 - The page has no network calls and no trackers.
 
 ## Facts that are easy to miss
@@ -21,12 +22,13 @@ A visual testbed, kept apart from Armada on purpose. **Never change the Armada r
 - The solver looks for contacts once for each `Sim.advance`, so other groups of steps give a slightly different wreck. A moment solved again must use the same groups.
 - `LiveRun` records bay pressures (`gas.p`) on its tape and exposes the pressure at the displayed time as `run.p`. `View.spawn` must read `run.p`, never `run.gas.p` (which in `Baked` holds the zeroed post-bake pressure).
 - `#note` has `pointer-events: none` and moves into the visible hull area (`--note-y` from `layout()`, or left of the drawer on short landscape screens) when the mobile Controls sheet is open.
+- `history.replaceState` keeps the address bar in sync on state changes (throttled for slider drags, skipped in `test` mode and `measure()`), omitting `t` while playing and including `t` (from `goal ?? state.t`) when paused. *Copy link* (`#share`) always copies `linkFor(true)` and shows its confirmation on the button itself so it never collides with `#note`.
 - Rigid sections copies Armada's formula from December 2026, read by hand. It does not follow later changes there, so the Technique picker describes Rigid and Bent directly rather than referencing "Armada today".
 - GPU times on a laptop swing with clock speed and other load. Measure one run at a time and repeat.
 
 ## Checks
 - `npm test`: whole at rest, mass, momentum, same result twice, playback, no hull through itself.
-- `python3 -m http.server 8788 -d docs`, then `uv run --with playwright python tools/…`: `ui.py` walks the controls on phone and desktop and changes the comparison in a paused moment (its parts `walk desk long phone side again` can run side by side), `live.py --measure` measures, `shot.py` takes stills, `passes.py` shows what the GPU spends time on.
+- `python3 -m http.server 8788 -d docs`, then `uv run --with playwright python tools/…`: `ui.py` walks the controls on phone and desktop, changes the comparison in a paused moment, and checks shared links (its parts `walk desk long phone side again share` can run side by side), `live.py --measure` measures, `shot.py` takes stills, `passes.py` shows what the GPU spends time on.
 - `tools/play.py` plays every scene to its end like a visitor. Always run it before publishing: a crash at 5 s once slipped past stills and short runs.
 - `tools/look.sh` makes a sheet of ten standard stills. Look at it after every change to picture or solver.
 
