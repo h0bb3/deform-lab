@@ -251,10 +251,10 @@ async function copyLink(){
   $('announced').textContent=say;
   copyTimer=setTimeout(()=>{btn.textContent=shareLabel();btn.setAttribute('aria-label','Copy link');btn.classList.remove('copied');$('announced').textContent='';},1800);
 }
-function restart(at=null){
+function restart(at=null,digits=1){
   const def=scenarios[state.scene];
   if(fewer){tier=fewer;fewer=null;for(const k in costs)delete costs[k];}
-  shake=0;fineClock=false;
+  shake=0;clockDigits=digits;
   if(typeof at!=='number'){
     goal=null;kept=false;state.t=def.pace[0][0];state.playing=true;
   }else{
@@ -405,12 +405,13 @@ function updateTear(){
   btn.replaceChildren(document.createTextNode((shortTear.matches?'Tear':'First tear')+' '),span);
 }
 const STEP=.1,FINE_STEP=.02;
-let fineClock=false;
+let clockDigits=1;
 const fmtStep=s=>{const v=s*metres()/1200;return (v>=1?v.toFixed(1):v>=.095?+v.toFixed(2):+v.toFixed(3))+' s';};
 function stepTime(delta,fine=false,immediate=true){
   const def=scenarios[state.scene],start=def.pace[0][0],end=def.end;
   const base=goal??state.t,next=clamp(Math.round((base+delta)*1000)/1000,start,end);
-  if(fine||Math.abs(delta*metres()/1200)<.095)fineClock=true;
+  const disp=Math.abs(delta*metres()/1200);
+  if(fine||disp<.095)clockDigits=Math.max(clockDigits,disp<.0095?3:2);
   state.playing=false;kept=false;
   for(const v of views)v.joins=false;
   if(Math.abs(next-state.t)>1e-6||goal!==null){
@@ -423,7 +424,7 @@ function stepTime(delta,fine=false,immediate=true){
 function jumpFirstTear(){
   const at=firstTear();if(at===null)return;
   const def=scenarios[state.scene];
-  fineClock=false;state.playing=false;kept=false;goal=at;
+  clockDigits=1;state.playing=false;kept=false;goal=at;
   for(const v of views)v.joins=false;
   $('time').value=Math.round((at-def.pace[0][0])/(def.end-def.pace[0][0])*1000);
   $('note').hidden=true;
@@ -432,11 +433,11 @@ function jumpFirstTear(){
 function readout(t){
   const def=scenarios[state.scene];
   if(goal===null)$('time').value=Math.round((t-def.pace[0][0])/(def.end-def.pace[0][0])*1000);
-  const d=fineClock?2:1,real=t*metres()/1200,shown=Math.abs(real).toFixed(d);
+  const real=t*metres()/1200,shown=Math.abs(real).toFixed(clockDigits);
   $('clock').textContent=(real<0&&+shown>0?'−':'')+shown+' s';
-  const at=goal??t;
-  $('stepBack').disabled=at<=def.pace[0][0]+1e-6;
-  $('stepFwd').disabled=at>=def.end-1e-6;
+  const at=goal??t,atStart=!state.playing&&at<=def.pace[0][0]+1e-6,atEnd=!state.playing&&at>=def.end-1e-6;
+  if(atStart)$('stepBack').setAttribute('aria-disabled','true');else $('stepBack').removeAttribute('aria-disabled');
+  if(atEnd)$('stepFwd').setAttribute('aria-disabled','true');else $('stepFwd').removeAttribute('aria-disabled');
   updateTear();
 }
 function draw(dt){
@@ -565,10 +566,10 @@ function wire(){
   $('stress').onchange=e=>{state.stress=e.target.checked;sync();};
   $('quality').onchange=e=>{state.quality=e.target.value;choose();for(const k in costs)delete costs[k];restart();};
   document.querySelectorAll('#pace button').forEach(b=>b.onclick=()=>{state.pace=b.dataset.pace;sync();});
-  const toggle=()=>{if(!state.playing&&state.t>=scenarios[state.scene].end-.01){restart();return;}state.playing=!state.playing;if(state.playing)fineClock=false;if(goal!==null&&!kept){goal=null;$('note').hidden=true;}sync();};
+  const toggle=()=>{if(!state.playing&&state.t>=scenarios[state.scene].end-.01){restart();return;}state.playing=!state.playing;if(state.playing)clockDigits=1;if(goal!==null&&!kept){goal=null;$('note').hidden=true;}sync();};
   $('play').onclick=toggle;$('again').onclick=()=>restart();
-  $('stepBack').onclick=e=>stepTime(-(e.shiftKey?FINE_STEP:STEP),e.shiftKey,true);
-  $('stepFwd').onclick=e=>stepTime(e.shiftKey?FINE_STEP:STEP,e.shiftKey,true);
+  $('stepBack').onclick=e=>{if(e.currentTarget.getAttribute('aria-disabled')==='true')return;stepTime(-(e.shiftKey?FINE_STEP:STEP),e.shiftKey,true);};
+  $('stepFwd').onclick=e=>{if(e.currentTarget.getAttribute('aria-disabled')==='true')return;stepTime(e.shiftKey?FINE_STEP:STEP,e.shiftKey,true);};
   $('share').textContent=shareLabel();
   narrow.addEventListener('change',()=>{if(!$('share').classList.contains('copied'))$('share').textContent=shareLabel();});
   $('share').onclick=copyLink;
@@ -580,12 +581,12 @@ function wire(){
   $('time').addEventListener('blur',endScrub);
   addEventListener('pointerup',endScrub);
   addEventListener('pointercancel',endScrub);
-  $('time').oninput=e=>{const d=scenarios[state.scene];fineClock=false;state.playing=false;kept=false;goal=d.pace[0][0]+e.target.value/1000*(d.end-d.pace[0][0]);sync();};
+  $('time').oninput=e=>{const d=scenarios[state.scene];clockDigits=1;state.playing=false;kept=false;goal=d.pace[0][0]+e.target.value/1000*(d.end-d.pace[0][0]);sync();};
   $('more').onclick=()=>{const o=document.body.classList.toggle('open');$('more').setAttribute('aria-expanded',o);layout();};
   $('measure').onclick=measure;$('home').onclick=controls;
   addEventListener('keydown',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return;
-    if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!e.defaultPrevented&&!e.target.matches('input,select,textarea')&&!e.target.isContentEditable&&!e.target.closest('[role="radiogroup"]')){
+    if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!e.defaultPrevented&&(e.target.id==='time'||(!e.target.matches('input,select,textarea')&&!e.target.isContentEditable&&!e.target.closest('[role="radiogroup"]')))){
       e.preventDefault();
       stepTime((e.key==='ArrowRight'?1:-1)*(e.shiftKey?FINE_STEP:STEP),e.shiftKey,!e.repeat);
       return;
@@ -618,7 +619,7 @@ function choose(){
 try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
-  wire();controls();restart(startAt);
+  wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
   window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,controls,link:linkFor,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
