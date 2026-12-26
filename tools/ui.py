@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -903,6 +903,206 @@ def plates(b):
     pl=pp.evaluate("({h:document.querySelector('label.check:has(#plates)').getBoundingClientRect().height,wide:document.documentElement.scrollWidth-innerWidth})")
     check(f'phone 844x390 landscape Show plates >=36px, zero overflow, 1 footer row ({pl})',pl['h']>=36 and pl['wide']==0 and rows_fn(pp)==1)
     pctx.close()
+def wipe(b):
+    """Swipeable A/B Curtain comparison mode on desktop, portrait phone, and landscape phone: toggle, drag, keyboard, dblclick, retake, idle wake, ?wipe=1 link, and Save PNG."""
+    os.makedirs('shots',exist_ok=True)
+    rows_fn=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    # Desktop 1440x900
+    ctx=b.new_context(viewport={'width':1440,'height':900},permissions=['clipboard-read','clipboard-write'],accept_downloads=True)
+    p=ctx.new_page();note(p,'wipe-desk')
+    p.goto(url+'?scene=reactor&t=2.5&detail=low');p.wait_for_function('window.lab');settle(p)
+    check('desktop #compareMode hidden when Compare with is off',p.evaluate('compareMode.hidden&&curtain.hidden&&!split.classList.contains("wipe")'))
+    p.locator('#compare').set_checked(True);p.select_option('#other','bent');settle(p)
+    p.wait_for_timeout(1100)
+    t0=p.evaluate('lab.state.t')
+    init=p.evaluate("""({
+      vis:!compareMode.hidden,
+      splitChk:document.querySelector('#compareMode button[data-mode=split]').getAttribute('aria-checked'),
+      curtChk:document.querySelector('#compareMode button[data-mode=curtain]').getAttribute('aria-checked'),
+      curtainHid:curtain.hidden,
+      q:location.search
+    })""")
+    check(f'desktop Compare with shows Side by side default ({init})',init['vis'] and init['splitChk']=='true' and init['curtChk']=='false' and init['curtainHid'] and 'wipe=' not in init['q'])
+    p.evaluate("""(()=>{
+      window.__wRenders=0;
+      const orig=lab.stage.render.bind(lab.stage);
+      lab.stage.render=function(...a){window.__wRenders++;return orig(...a);};
+    })()""")
+    # Switch Side by side -> Curtain while paused.
+    p.evaluate('window.__wRenders=0')
+    p.click('#compareMode button[data-mode=curtain]');p.wait_for_timeout(200)
+    on_st=p.evaluate("""(()=>{
+      const h=document.querySelector('header').getBoundingClientRect(),
+            sc=scenes.getBoundingClientRect(),
+            pn=panel.getBoundingClientRect(),
+            na=nameA.getBoundingClientRect(),
+            nb=nameB.getBoundingClientRect();
+      return {
+        wipe:lab.state.wipe,cut:lab.state.cut,t:lab.state.t,play:lab.state.playing,
+        runs:lab.views.map(v=>v.run.t),
+        rects:lab.views.map(v=>v.rect),scissors:lab.views.map(v=>v.scissor),
+        role:curtain.getAttribute('role'),label:curtain.getAttribute('aria-label'),
+        now:curtain.getAttribute('aria-valuenow'),curtHid:curtain.hidden,
+        q:location.search,renders:window.__wRenders,wide:document.documentElement.scrollWidth-innerWidth,
+        aClear:na.top>=h.bottom-1&&na.bottom<=sc.top+1,
+        bClear:nb.top>=h.bottom-1&&nb.right<=pn.left+1&&nb.left>na.right+12
+      };
+    })()""")
+    p.evaluate('window.__wRenders=0');p.wait_for_timeout(500)
+    settled=p.evaluate('window.__wRenders')
+    same_rect=on_st['rects'][0]==on_st['rects'][1] and on_st['rects'][0][2]>=1140
+    comp_scis=on_st['scissors'][0][0]==0 and on_st['scissors'][1][0]==on_st['scissors'][0][2] and on_st['scissors'][0][2]+on_st['scissors'][1][2]==on_st['rects'][0][2]
+    check(f'desktop Curtain keeps paused moment, full rect, complementary scissors, clear labels, wakes ({on_st["renders"]}) & settles ({settled})',
+          on_st['wipe'] and on_st['cut']==50 and not on_st['play'] and all(abs(v-t0)<1e-6 for v in [on_st['t'],*on_st['runs']])
+          and same_rect and comp_scis and on_st['role']=='slider' and on_st['label']=='Comparison curtain'
+          and on_st['now']=='50' and not on_st['curtHid'] and 'wipe=1' in on_st['q']
+          and on_st['renders']>=2 and settled==0 and on_st['wide']==0 and on_st['aClear'] and on_st['bClear'])
+    p.screenshot(path='shots/wipe-desk-50.png')
+    # Drag curtain handle in paused mode -> wakes render, moves cut, does NOT rotate camera, settles back to 0 renders.
+    cam0=p.evaluate('({yaw:lab.orbit.yaw,pitch:lab.orbit.pitch})')
+    sp_box=p.locator('#split').bounding_box()
+    c_box=p.locator('#curtain').bounding_box()
+    p.evaluate('window.__wRenders=0')
+    p.mouse.move(c_box['x']+c_box['width']/2,c_box['y']+c_box['height']/2)
+    p.mouse.down()
+    p.mouse.move(sp_box['x']+sp_box['width']*0.35,c_box['y']+c_box['height']/2,steps=8)
+    p.mouse.up()
+    p.wait_for_timeout(200)
+    dragged=p.evaluate('({cut:lab.state.cut,now:curtain.getAttribute("aria-valuenow"),yaw:lab.orbit.yaw,pitch:lab.orbit.pitch,renders:window.__wRenders,s0:lab.views[0].scissor[2],w:lab.views[0].rect[2]})')
+    p.evaluate('window.__wRenders=0');p.wait_for_timeout(500)
+    drag_still=p.evaluate('window.__wRenders')
+    check(f'desktop curtain drag moves to ~35%, wakes ({dragged["renders"]}), settles ({drag_still}), no camera rotation',
+          33<=dragged['cut']<=37 and abs(int(dragged['now'])-round(dragged['cut']))<=1
+          and abs(dragged['yaw']-cam0['yaw'])<1e-6 and abs(dragged['pitch']-cam0['pitch'])<1e-6
+          and dragged['renders']>=2 and drag_still==0 and abs(dragged['s0']/dragged['w']-dragged['cut']/100)<0.01)
+    p.screenshot(path='shots/wipe-desk-35.png')
+    # Save PNG at 35% curtain position -> verify divider at ~35% (not 50%) and top-left / top-right labels.
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_wipe='shots/wipe-desk-png-35.png';dl.value.save_as(f_wipe)
+    ww,hw,bppw,rw=read_png(f_wipe)
+    cut_x=round(ww*dragged['cut']/100)
+    wdiv=sum(((rw[y][cut_x*bppw]+rw[y][cut_x*bppw+1]+rw[y][cut_x*bppw+2])/3)-((rw[y][(cut_x-8)*bppw]+rw[y][(cut_x+8)*bppw])/2) for y in range(60,hw-40,4))/len(range(60,hw-40,4))
+    w_tl=png_has_text(bppw,rw,8,8,220,56)
+    w_tr=png_has_text(bppw,rw,ww-220,8,ww-8,56)
+    check(f'desktop Curtain Save PNG valid, divider at {cut_x} (+{wdiv:.0f}), top corner labels ({dl.value.suggested_filename}, {ww}x{hw})',
+          dl.value.suggested_filename=='deform-reactor-live-vs-bent-2.5s.png' and ww>=1140 and hw>=836
+          and png_nonblank(ww,hw,bppw,rw) and wdiv>18 and w_tl and w_tr)
+    # Keyboard control on focused curtain slider does not step time; double-click resets to 50%.
+    p.focus('#curtain')
+    c0=p.evaluate('lab.state.cut')
+    p.keyboard.press('ArrowRight');p.wait_for_timeout(80)
+    c1=p.evaluate('({cut:lab.state.cut,t:lab.state.t})')
+    p.keyboard.press('Shift+ArrowLeft');p.wait_for_timeout(80)
+    c2=p.evaluate('({cut:lab.state.cut,t:lab.state.t})')
+    p.keyboard.press('Home');p.wait_for_timeout(80)
+    c_home=p.evaluate('({cut:lab.state.cut,s0:lab.views[0].scissor[2],s1:lab.views[1].scissor[2],dimA:nameA.classList.contains("dim")})')
+    p.keyboard.press('End');p.wait_for_timeout(80)
+    c_end=p.evaluate('({cut:lab.state.cut,s0:lab.views[0].scissor[2],s1:lab.views[1].scissor[2],dimB:nameB.classList.contains("dim")})')
+    check(f'curtain keyboard arrows/Shift/Home/End move slider without stepping time',
+          abs(c1['cut']-(c0+5))<0.2 and abs(c1['t']-t0)<1e-6
+          and abs(c2['cut']-(c1['cut']-1))<0.2 and abs(c2['t']-t0)<1e-6
+          and c_home['cut']==0 and c_home['s0']==0 and c_home['dimA']
+          and c_end['cut']==100 and c_end['s1']==0 and c_end['dimB'])
+    p.locator('#curtain').dblclick();p.wait_for_timeout(120)
+    check('double-click on curtain resets to 50%',p.evaluate('lab.state.cut===50&&curtain.getAttribute("aria-valuenow")==="50"'))
+    # retake() preserves Curtain mode and paused moment; Copy link carries ?wipe=1 and reopens in Curtain mode.
+    p.select_option('#other','rigid');ret=settle(p)
+    check(f'retake preserves Curtain mode and paused moment ({ret["tech"]})',
+          ret['tech']==['live','rigid'] and not ret['play'] and all(abs(v-t0)<1e-6 for v in [ret['t'],*ret['runs']])
+          and p.evaluate('lab.state.wipe&&!curtain.hidden') and 'wipe=1' in p.evaluate('location.search'))
+    p.click('#share');p.wait_for_timeout(120)
+    clip=p.evaluate('navigator.clipboard.readText()')
+    check('Copy link carries wipe=1 and with=rigid','wipe=1' in clip and 'with=rigid' in clip)
+    p2=ctx.new_page();note(p2,'wipe-link');p2.goto(clip);p2.wait_for_function('window.lab');settle(p2)
+    re=p2.evaluate("({wipe:lab.state.wipe,cut:lab.state.cut,tech:lab.views.map(v=>v.tech),t:lab.state.t,runs:lab.views.map(v=>v.run.t),play:lab.state.playing,curtHid:curtain.hidden})")
+    check(f'reopened ?wipe=1 link lands paused in Curtain mode ({re})',
+          re['wipe'] and re['cut']==50 and re['tech']==['live','rigid'] and not re['play']
+          and not re['curtHid'] and all(abs(v-t0)<1e-6 for v in [re['t'],*re['runs']]))
+    # Switching back to Side by side removes wipe=1 from URL and keeps paused moment.
+    p2.click('#compareMode button[data-mode=split]');p2.wait_for_timeout(150)
+    check('switching back to Side by side clears wipe=1 and keeps moment',
+          p2.evaluate('!lab.state.wipe&&curtain.hidden&&!split.classList.contains("wipe")&&!lab.state.playing')
+          and 'wipe=' not in p2.evaluate('location.search') and abs(p2.evaluate('lab.state.t')-t0)<1e-6)
+    # Playing in Curtain mode advances both views cleanly while dragging curtain.
+    p2.click('#compareMode button[data-mode=curtain]');p2.click('#play');p2.wait_for_timeout(350)
+    p2.evaluate('lab.cut(65)');p2.wait_for_timeout(200)
+    pl_st=p2.evaluate('({play:lab.state.playing,t:lab.state.t,runs:lab.views.map(v=>v.run.t),cut:lab.state.cut})')
+    check(f'playing in Curtain advances synced views with custom cut ({pl_st})',pl_st['play'] and pl_st['t']>t0 and abs(pl_st['runs'][0]-pl_st['runs'][1])<1e-6 and pl_st['cut']==65)
+    p2.close();ctx.close()
+    # Phone portrait 390x844 + landscape 844x390
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True,accept_downloads=True)
+    pp=pctx.new_page();note(pp,'wipe-phone')
+    pp.goto(url+'?scene=strike&tech=live&with=bent&t=3.0&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.tap('#more');pp.wait_for_timeout(350)
+    cm_h=pp.evaluate('Math.min(...[...document.querySelectorAll("#compareMode button")].map(b=>b.getBoundingClientRect().height))')
+    pp.tap('#compareMode button[data-mode=curtain]');pp.wait_for_timeout(200)
+    check(f'phone 390 Curtain toggle >=44px target, zero overflow, 2 footer rows (h={cm_h:.0f})',
+          cm_h>=44 and pp.evaluate('lab.state.wipe') and 'wipe=1' in pp.evaluate('location.search') and pp.evaluate(wide)==0 and rows_fn(pp)==2)
+    pp.screenshot(path='shots/wipe-phone-panel.png')
+    pp.tap('#closePanel');pp.wait_for_timeout(350)
+    pp.screenshot(path='shots/wipe-phone-390.png')
+    # Verify labels clear of header, scenes, and each other on 390x844, then drag curtain.
+    mob_lay=pp.evaluate("""(()=>{
+      const h=document.querySelector('header').getBoundingClientRect(),
+            sc=scenes.getBoundingClientRect(),
+            na=nameA.getBoundingClientRect(),
+            nb=nameB.getBoundingClientRect(),
+            g=curtain.querySelector('.grip').getBoundingClientRect();
+      return {
+        aClear:na.top>=h.bottom-1&&na.bottom<=sc.top+1,
+        bClear:nb.top>=h.bottom-1&&nb.bottom<=sc.top+1,
+        noOverlap:na.right+8<=nb.left,
+        grip:Math.min(g.width,g.height),
+        wide:document.documentElement.scrollWidth-innerWidth
+      };
+    })()""")
+    check(f'phone 390 Curtain labels & grip clean ({mob_lay})',mob_lay['aClear'] and mob_lay['bClear'] and mob_lay['noOverlap'] and mob_lay['grip']>=40 and mob_lay['wide']==0)
+    mcam0=pp.evaluate('({yaw:lab.orbit.yaw,pitch:lab.orbit.pitch})')
+    msp=pp.locator('#split').bounding_box();mc=pp.locator('#curtain').bounding_box()
+    pp.mouse.move(mc['x']+mc['width']/2,mc['y']+mc['height']/2);pp.mouse.down()
+    pp.mouse.move(msp['x']+msp['width']*0.35,mc['y']+mc['height']/2,steps=6);pp.mouse.up();pp.wait_for_timeout(180)
+    mdrag=pp.evaluate('({cut:lab.state.cut,yaw:lab.orbit.yaw,pitch:lab.orbit.pitch})')
+    check(f'phone 390 curtain drag moves cut to ~35% without rotating camera ({mdrag})',
+          32<=mdrag['cut']<=38 and abs(mdrag['yaw']-mcam0['yaw'])<1e-6 and abs(mdrag['pitch']-mcam0['pitch'])<1e-6)
+    # Open Controls drawer and Save PNG -> full portrait height, divider at ~35%, top labels, zero ghost behind #panel.
+    pp.tap('#more');pp.wait_for_timeout(350)
+    pp.locator('#savePng').scroll_into_view_if_needed();pp.wait_for_timeout(150)
+    pp.screenshot(path='shots/wipe-phone-before-png.png')
+    with pp.expect_download(timeout=15000) as dl:pp.tap('#savePng')
+    f_mp='shots/wipe-phone-png-35.png';dl.value.save_as(f_mp)
+    pp.wait_for_timeout(2000);pp.evaluate('document.activeElement?.blur()')
+    pp.screenshot(path='shots/wipe-phone-after-png.png')
+    wb0,hb0,b0,rb0=read_png('shots/wipe-phone-before-png.png')
+    wa0,ha0,a0,ra0=read_png('shots/wipe-phone-after-png.png')
+    pbox,sbox=pp.evaluate("(()=>{const r=panel.getBoundingClientRect(),s=savePng.getBoundingClientRect();return [[Math.round(r.left*2),Math.round(r.top*2),Math.round(r.right*2),Math.round(r.bottom*2)],[Math.round(s.left*2)-4,Math.round(s.top*2)-4,Math.round(s.right*2)+4,Math.round(s.bottom*2)+4]]})()")
+    ghost_max=0
+    for y in range(max(0,pbox[1]+4),min(hb0,pbox[3]-4),4):
+        for x in range(max(0,pbox[0]+4),min(wb0,pbox[2]-4),4):
+            if sbox[0]<=x<=sbox[2] and sbox[1]<=y<=sbox[3]:continue
+            ib=x*b0;ia=x*a0
+            d=max(abs(rb0[y][ib]-ra0[y][ia]),abs(rb0[y][ib+1]-ra0[y][ia+1]),abs(rb0[y][ib+2]-ra0[y][ia+2]))
+            if d>ghost_max:ghost_max=d
+    wmp,hmp,bppmp,rmp=read_png(f_mp)
+    mcut_x=round(wmp*mdrag['cut']/100)
+    mdiv=sum(((rmp[y][mcut_x*bppmp]+rmp[y][mcut_x*bppmp+1]+rmp[y][mcut_x*bppmp+2])/3)-((rmp[y][(mcut_x-10)*bppmp]+rmp[y][(mcut_x+10)*bppmp])/2) for y in range(90,hmp-60,6))/len(range(90,hmp-60,6))
+    check(f'phone 390 Curtain Save PNG full height, divider at {mcut_x} (+{mdiv:.0f}), labels, no ghost (diff={ghost_max})',
+          hmp>wmp and hmp>=1000 and png_nonblank(wmp,hmp,bppmp,rmp) and mdiv>18
+          and png_has_text(bppmp,rmp,10,10,320,90) and png_has_text(bppmp,rmp,wmp-320,10,wmp-10,90) and ghost_max<=3)
+    # Landscape 844x390
+    pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(300)
+    lm_h=pp.evaluate('Math.min(...[...document.querySelectorAll("#compareMode button")].map(b=>b.getBoundingClientRect().height))')
+    pp.tap('#closePanel');pp.wait_for_timeout(300)
+    land_lay=pp.evaluate("""(()=>{
+      const h=document.querySelector('header').getBoundingClientRect(),
+            sc=scenes.getBoundingClientRect(),
+            na=nameA.getBoundingClientRect(),
+            nb=nameB.getBoundingClientRect();
+      return {aClear:na.top>=h.bottom-1&&na.bottom<=sc.top+1,bClear:nb.top>=h.bottom-1&&nb.bottom<=sc.top+1,noOverlap:na.right+12<=nb.left,wide:document.documentElement.scrollWidth-innerWidth};
+    })()""")
+    pp.screenshot(path='shots/wipe-phone-landscape.png')
+    check(f'phone 844x390 landscape Curtain clean ({land_lay}, btn_h={lm_h:.0f}, rows={rows_fn(pp)})',
+          lm_h>=36 and land_lay['aClear'] and land_lay['bClear'] and land_lay['noOverlap'] and land_lay['wide']==0 and rows_fn(pp)==1)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -954,5 +1154,6 @@ with sync_playwright() as pw:
     if 'png' in parts:png(b)
     if 'cam' in parts:cam(b)
     if 'plates' in parts:plates(b)
+    if 'wipe' in parts:wipe(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

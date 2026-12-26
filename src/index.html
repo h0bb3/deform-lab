@@ -11,7 +11,7 @@
 </head>
 <body>
 <canvas id="view" aria-label="A large ship hull breaking apart. Drag to look around."></canvas>
-<div id="split" hidden><b id="nameA"></b><b id="nameB"></b></div>
+<div id="split" hidden><b id="nameA"></b><b id="nameB"></b><div id="curtain" role="slider" tabindex="0" aria-label="Comparison curtain" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-valuetext="50%" hidden><span class="grip" aria-hidden="true"></span></div></div>
 <header>
   <h1>Deform Lab</h1>
   <p id="line"></p>
@@ -27,6 +27,7 @@
     <div id="techniques" role="radiogroup" aria-label="Technique"></div>
     <label class="check"><input type="checkbox" id="compare"><span>Compare with</span>
       <select id="other" aria-label="Second technique"></select></label>
+    <div id="compareMode" role="radiogroup" aria-label="Comparison layout" hidden><button type="button" role="radio" data-mode="split" aria-checked="true">Side by side</button><button type="button" role="radio" data-mode="curtain" aria-checked="false">Curtain</button></div>
   </section>
   <section>
     <h2>Cost per frame</h2>

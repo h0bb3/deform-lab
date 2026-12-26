@@ -13,7 +13,7 @@ Four things happen to the hull: a reactor blast, a broken back, a runaway drive 
 | **Baked** | The full solve, done once and played back |
 | **Live plates** | Up to 4,956 plates that stretch, buckle and tear, solved as you watch |
 
-Drag to turn, scroll or pinch to come closer. Double click the hull to hit it somewhere else. Space pauses, R replays, T jumps to the first tear, H hides the controls. Tick *Compare with* to see two techniques side by side.
+Drag to turn, scroll or pinch to come closer. Double click the hull to hit it somewhere else. Space pauses, R replays, T jumps to the first tear, H hides the controls. Tick *Compare with* to see two techniques side by side or across a swipeable *Curtain*.
 
 - [RESEARCH.md](RESEARCH.md): what really happens, how films and games fake it, and sources
 - [IDEAS-FOR-ARMADA.md](IDEAS-FOR-ARMADA.md): what could move into a game with a fleet on screen, and what it costs
@@ -26,6 +26,6 @@ npm run build
 npm test
 ```
 
-The page is built into `docs/`. Links carry the current setup and, when paused or copied with *Copy link*, the chosen moment: `?scene=collision&tech=live&with=bent&t=2.5` (plus `size`, `strength`, `ductility`, `energy`, `speed`, `pace`, `stress`, `plates`, `detail` and `at` when changed). With *Detail* left on *Auto*, each device picks its own plate count, so a link opened on a phone and on a desktop can tear slightly differently; pick a fixed *Detail* level to match them.
+The page is built into `docs/`. Links carry the current setup and, when paused or copied with *Copy link*, the chosen moment: `?scene=collision&tech=live&with=bent&t=2.5` (plus `wipe`, `size`, `strength`, `ductility`, `energy`, `speed`, `pace`, `stress`, `plates`, `detail` and `at` when changed). With *Detail* left on *Auto*, each device picks its own plate count, so a link opened on a phone and on a desktop can tear slightly differently; pick a fixed *Detail* level to match them.
 
 MIT. Uses [three.js](https://threejs.org).

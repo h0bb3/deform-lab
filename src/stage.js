@@ -98,9 +98,11 @@ export class Stage{
       gl.deleteQuery(q);this.queries.shift();
     }
   }
-  // view: {model, effects, rect:[x,y,w,h] in pixels}
+  // view: {model, effects, rect:[x,y,w,h] in pixels, scissor?:[x,y,w,h]}
   render(view,{focus,radius,exposure}){
     const {renderer:R,u,camera}=this,[x,y,w,h]=view.rect;
+    const [sx,sy,sw,sh]=view.scissor??view.rect;
+    if(sw<=0||sh<=0)return;
     this.buffers(w,h);
     camera.aspect=w/h;camera.updateProjectionMatrix();camera.updateMatrixWorld();
     const e=camera.matrixWorld.elements;
@@ -139,7 +141,7 @@ export class Stage{
     }
     const F=this.finish.material.uniforms;
     F.t.value=this.sum.texture;F.tBloom.value=from.texture;F.uExposure.value=exposure;
-    R.setRenderTarget(null);R.setViewport(x,y,w,h);R.setScissor(x,y,w,h);R.setScissorTest(true);
+    R.setRenderTarget(null);R.setViewport(x,y,w,h);R.setScissor(sx,sy,sw,sh);R.setScissorTest(true);
     this.finish.render(R);R.setScissorTest(false);
   }
 }
