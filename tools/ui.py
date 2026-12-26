@@ -987,7 +987,23 @@ def wipe(b):
     check(f'desktop Curtain Save PNG valid, divider at {cut_x} (+{wdiv:.0f}), top corner labels ({dl.value.suggested_filename}, {ww}x{hw})',
           dl.value.suggested_filename=='deform-reactor-live-vs-bent-2.5s.png' and ww>=1140 and hw>=836
           and png_nonblank(ww,hw,bppw,rw) and wdiv>18 and w_tl and w_tr)
-    # Keyboard control on focused curtain slider does not step time; double-click resets to 50%.
+    # Wheel zoom and contextmenu suppression work directly over #curtain; off-center drag does not jump.
+    c_box2=p.locator('#curtain').bounding_box()
+    cx2,cy2=c_box2['x']+c_box2['width']/2,c_box2['y']+c_box2['height']/2
+    d_before=p.evaluate('lab.orbit.dist')
+    p.mouse.move(cx2,cy2);p.mouse.wheel(0,180);p.wait_for_timeout(120)
+    d_after=p.evaluate('lab.orbit.dist')
+    ctx_prev=p.evaluate("(()=>{const e=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});curtain.dispatchEvent(e);return e.defaultPrevented;})()")
+    check(f'wheel zoom & contextmenu suppression work over #curtain (dist {d_before:.0f}->{d_after:.0f}, ctx={ctx_prev})',d_after>d_before*1.05 and ctx_prev)
+    p.click('#home');p.wait_for_timeout(100)
+    cut_pre=p.evaluate('lab.state.cut')
+    p.mouse.move(cx2+12,cy2);p.mouse.down();p.mouse.move(cx2+17,cy2,steps=3);p.mouse.up();p.wait_for_timeout(80)
+    cut_post=p.evaluate('lab.state.cut')
+    check(f'off-center grab (+12px) + 5px drag does not jump ({cut_pre} -> {cut_post})',0.1<=cut_post-cut_pre<=0.9)
+    # #note in Curtain mode clears the centered grip.
+    note_clear=p.evaluate("(()=>{note.hidden=false;note.textContent='Baking 9 %';const ok=note.getBoundingClientRect().bottom<curtain.querySelector('.grip').getBoundingClientRect().top;note.hidden=true;return ok;})()")
+    check('Curtain #note clears centered grip',note_clear)
+    # Keyboard control on focused curtain slider does not step time; Save PNG at 0%/100% hides invisible technique label; double-click resets to 50%.
     p.focus('#curtain')
     c0=p.evaluate('lab.state.cut')
     p.keyboard.press('ArrowRight');p.wait_for_timeout(80)
@@ -996,8 +1012,16 @@ def wipe(b):
     c2=p.evaluate('({cut:lab.state.cut,t:lab.state.t})')
     p.keyboard.press('Home');p.wait_for_timeout(80)
     c_home=p.evaluate('({cut:lab.state.cut,s0:lab.views[0].scissor[2],s1:lab.views[1].scissor[2],dimA:nameA.classList.contains("dim")})')
-    p.keyboard.press('End');p.wait_for_timeout(80)
+    with p.expect_download(timeout=15000) as dl0:p.click('#savePng')
+    f_w0='shots/wipe-desk-png-0.png';dl0.value.save_as(f_w0)
+    w0,h0,b0,r0=read_png(f_w0)
+    check('Curtain Save PNG at 0% omits hidden A label and keeps B label',not png_has_text(b0,r0,8,8,180,56) and png_has_text(b0,r0,w0-220,8,w0-8,56))
+    p.focus('#curtain');p.keyboard.press('End');p.wait_for_timeout(80)
     c_end=p.evaluate('({cut:lab.state.cut,s0:lab.views[0].scissor[2],s1:lab.views[1].scissor[2],dimB:nameB.classList.contains("dim")})')
+    with p.expect_download(timeout=15000) as dl100:p.click('#savePng')
+    f_w100='shots/wipe-desk-png-100.png';dl100.value.save_as(f_w100)
+    w100,h100,b100,r100=read_png(f_w100)
+    check('Curtain Save PNG at 100% keeps A label and omits hidden B label',png_has_text(b100,r100,8,8,180,56) and not png_has_text(b100,r100,w100-220,8,w100-8,56))
     check(f'curtain keyboard arrows/Shift/Home/End move slider without stepping time',
           abs(c1['cut']-(c0+5))<0.2 and abs(c1['t']-t0)<1e-6
           and abs(c2['cut']-(c1['cut']-1))<0.2 and abs(c2['t']-t0)<1e-6
@@ -1061,9 +1085,15 @@ def wipe(b):
     msp=pp.locator('#split').bounding_box();mc=pp.locator('#curtain').bounding_box()
     pp.mouse.move(mc['x']+mc['width']/2,mc['y']+mc['height']/2);pp.mouse.down()
     pp.mouse.move(msp['x']+msp['width']*0.35,mc['y']+mc['height']/2,steps=6);pp.mouse.up();pp.wait_for_timeout(180)
-    mdrag=pp.evaluate('({cut:lab.state.cut,yaw:lab.orbit.yaw,pitch:lab.orbit.pitch})')
-    check(f'phone 390 curtain drag moves cut to ~35% without rotating camera ({mdrag})',
-          32<=mdrag['cut']<=38 and abs(mdrag['yaw']-mcam0['yaw'])<1e-6 and abs(mdrag['pitch']-mcam0['pitch'])<1e-6)
+    mdrag=pp.evaluate("""({
+      cut:lab.state.cut,yaw:lab.orbit.yaw,pitch:lab.orbit.pitch,
+      lineBg:getComputedStyle(split,'::before').backgroundColor,
+      lineTop:parseFloat(getComputedStyle(split,'::before').top),
+      hdrBot:document.querySelector('header').getBoundingClientRect().bottom
+    })""")
+    check(f'phone 390 curtain drag moves cut to ~35% without rotating camera, no sticky orange hover, line below header ({mdrag})',
+          32<=mdrag['cut']<=38 and abs(mdrag['yaw']-mcam0['yaw'])<1e-6 and abs(mdrag['pitch']-mcam0['pitch'])<1e-6
+          and '240, 122, 53' not in mdrag['lineBg'] and mdrag['lineTop']>=mdrag['hdrBot']-1)
     # Open Controls drawer and Save PNG -> full portrait height, divider at ~35%, top labels, zero ghost behind #panel.
     pp.tap('#more');pp.wait_for_timeout(350)
     pp.locator('#savePng').scroll_into_view_if_needed();pp.wait_for_timeout(150)

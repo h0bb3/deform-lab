@@ -423,8 +423,8 @@ function savePng(){
       }
       drawText();
       ctx.textBaseline='top';
-      ctx.textAlign='left';ctx.fillText(nameA,16*dpr,16*dpr);
-      ctx.textAlign='right';ctx.fillText(nameB,sw-16*dpr,16*dpr);
+      if(cut>0){ctx.textAlign='left';ctx.fillText(nameA,16*dpr,16*dpr);}
+      if(cut<sw){ctx.textAlign='right';ctx.fillText(nameB,sw-16*dpr,16*dpr);}
     }else if(shot.stacked){
       const mid=sh-shot.rects[1][3];
       ctx.fillStyle='rgba(255,255,255,0.25)';
@@ -517,8 +517,9 @@ view.addEventListener('pointermove',e=>{
   wake();
 });
 function pan(dx,dy){const k=orbit.dist/innerHeight*.7;orbit.target.addScaledVector(stage.u.uRight.value,-dx*k).addScaledVector(stage.u.uUp.value,dy*k);}
+function onWheel(e){e.preventDefault();orbit.held=true;orbit.dist=clamp(orbit.dist*Math.exp(e.deltaY*.001),130,9000);clearAngle();wake();}
 view.addEventListener('contextmenu',e=>e.preventDefault());
-view.addEventListener('wheel',e=>{e.preventDefault();orbit.held=true;orbit.dist=clamp(orbit.dist*Math.exp(e.deltaY*.001),130,9000);clearAngle();wake();},{passive:false});
+view.addEventListener('wheel',onWheel,{passive:false});
 
 // Double click or double tap: hit the hull there instead.
 let tapped=0,tapAt=[0,0];
@@ -804,14 +805,20 @@ function wire(){
   $('other').onchange=e=>{state.other=e.target.value;if(state.other===state.tech)state.tech=Object.keys(techniques).find(k=>k!==state.other);state.compare=true;retake();};
   document.querySelectorAll('#compareMode button').forEach(b=>b.onclick=()=>setCompareMode(b.dataset.mode));
   {
-    const c=$('curtain');let dragId=null,downAt=[0,0],moved=false,lastTap=0;
-    const atClient=x=>{const r=$('split').getBoundingClientRect();if(r.width>0)setCut((x-r.left)/r.width*100);};
+    const c=$('curtain');let dragId=null,downAt=[0,0],dragOff=0,moved=false,lastTap=0;
+    const atClient=x=>{
+      const r=$('split').getBoundingClientRect();if(r.width<=0)return;
+      if(x<=r.left+2){setCut(0);return;}
+      if(x>=r.right-2){setCut(100);return;}
+      setCut((x-dragOff-r.left)/r.width*100);
+    };
     c.addEventListener('pointerdown',e=>{
       if(e.button!==0&&e.pointerType==='mouse')return;
       e.stopPropagation();
       if(e.pointerType!=='mouse')e.preventDefault();
       c.setPointerCapture(e.pointerId);
-      dragId=e.pointerId;downAt=[e.clientX,e.clientY];moved=false;
+      const cr=c.getBoundingClientRect();
+      dragId=e.pointerId;downAt=[e.clientX,e.clientY];dragOff=e.clientX-(cr.left+cr.width/2);moved=false;
       c.classList.add('dragging');
     });
     c.addEventListener('pointermove',e=>{
@@ -831,6 +838,8 @@ function wire(){
     c.addEventListener('pointerup',endDrag);
     c.addEventListener('pointercancel',endDrag);
     c.addEventListener('dblclick',e=>{e.stopPropagation();setCut(50);});
+    c.addEventListener('contextmenu',e=>e.preventDefault());
+    c.addEventListener('wheel',onWheel,{passive:false});
     c.addEventListener('keydown',e=>{
       if(e.ctrlKey||e.metaKey||e.altKey)return;
       const step=e.shiftKey?1:5;
