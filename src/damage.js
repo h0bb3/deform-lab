@@ -82,3 +82,35 @@ export function sampleSeries(series,t,exactTears=null){
     spread:a.spread+(b.spread-a.spread)*f,
   };
 }
+
+export function buildDamageCsv(entries,lenScale=1){
+  if(!entries?.length)return 'time_s,tears,peak_strain,spread\n';
+  if(entries.length===1){
+    const {hasSim,series}=entries[0];
+    const lines=['time_s,tears,peak_strain,spread'];
+    for(const p of series){
+      lines.push(`${(p.t*lenScale).toFixed(4)},${hasSim?p.tears:''},${p.strain.toFixed(4)},${p.spread.toFixed(4)}`);
+    }
+    return lines.join('\n')+'\n';
+  }
+  const cols=['time_s'];
+  for(const e of entries)cols.push(`${e.tech}_tears`,`${e.tech}_peak_strain`,`${e.tech}_spread`);
+  const all=[];
+  for(const e of entries)for(const p of e.series)all.push(p.t);
+  all.sort((a,b)=>a-b);
+  const times=[];
+  for(const t of all)if(!times.length||t-times[times.length-1]>1e-4)times.push(t);
+  const ends=entries.map(e=>e.series.length?e.series[e.series.length-1].t:-1);
+  const lines=[cols.join(',')];
+  for(const t of times){
+    const row=[(t*lenScale).toFixed(4)];
+    for(let i=0;i<entries.length;i++){
+      const e=entries[i];
+      if(!e.series.length||t>ends[i]+1/240+1e-4){row.push('','','');continue;}
+      const d=e.at(t);
+      row.push(e.hasSim?String(d.tears):'',d.strain.toFixed(4),d.spread.toFixed(4));
+    }
+    lines.push(row.join(','));
+  }
+  return lines.join('\n')+'\n';
+}

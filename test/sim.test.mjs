@@ -5,6 +5,7 @@ import {Sim} from '../src/sim.js';
 import {Skin} from '../src/skin.js';
 import {LiveRun,BakedRun} from '../src/runs.js';
 import {ChunkRun} from '../src/chunks.js';
+import {buildDamageCsv} from '../src/damage.js';
 import {Effects} from '../src/fx.js';
 import {scenarios} from '../src/scenarios.js';
 
@@ -170,4 +171,76 @@ test('damage telemetry tracks tears, strain and spread across Live, Baked, Bent 
     const d=run.damageAt(3);
     for(const k of ['tears','strain','meanStrain','spread'])assert.ok(Number.isFinite(d[k]),`non-finite ${k}`);
   }
+});
+test('material presets stay finite and separate brittle Glass from Armour and ductile Alloy',()=>{
+  const def=scenarios.reactor,s=hull(def);
+  const runPreset=(strength,ductility)=>{
+    const r=new LiveRun(s,def,{strength:2**((strength-50)/25),ductility:2**((ductility-50)/30),energy:1});
+    r.to(2);
+    assert.ok(finite(r),`preset ${strength}/${ductility} produced non-finite coords`);
+    return r;
+  };
+  const steel=runPreset(50,50),armour=runPreset(80,45),glass=runPreset(40,12),alloy=runPreset(28,82);
+  assert.ok(glass.sim.tears>steel.sim.tears,`glass ${glass.sim.tears} should tear more than steel ${steel.sim.tears}`);
+  assert.ok(steel.sim.tears>armour.sim.tears,`steel ${steel.sim.tears} should tear more than armour ${armour.sim.tears}`);
+  assert.ok(glass.sim.tears>alloy.sim.tears,`brittle glass ${glass.sim.tears} should tear more than ductile alloy ${alloy.sim.tears}`);
+  assert.ok(alloy.damageAt(2).strain>armour.damageAt(2).strain,`ductile alloy strain ${alloy.damageAt(2).strain} should exceed armour ${armour.damageAt(2).strain}`);
+});
+test('buildDamageCsv formats single and A/B series cleanly without clamping past solved end',()=>{
+  const def=scenarios.reactor,s=hull(def);
+  const live=new LiveRun(s,def,plain),bent=new ChunkRun(s,def,{...plain,bent:true}),baked=new BakedRun(s,def,plain);
+  live.to(2);bent.to(2);while(!baked.bake(1e9));
+  const entry=(tech,run)=>({tech,hasSim:Boolean(run.sim),series:run.damageSeries(),at:t=>run.damageAt(t)});
+  // Single Live view
+  const csv1=buildDamageCsv([entry('live',live)],1);
+  const rows1=csv1.trim().split('\n');
+  assert.equal(rows1[0],'time_s,tears,peak_strain,spread');
+  assert.ok(rows1.length>20);
+  let prevT=-1;
+  for(let i=1;i<rows1.length;i++){
+    const c=rows1[i].split(',');
+    assert.equal(c.length,4);
+    const t=+c[0];assert.ok(t>prevT,`non-monotonic time ${t} <= ${prevT}`);prevT=t;
+    assert.match(c[1],/^\d+$/);assert.ok(Number.isFinite(+c[2])&&Number.isFinite(+c[3]));
+  }
+  // Length scaling doubles time_s while keeping damage columns identical.
+  const csv2=buildDamageCsv([entry('live',live)],2).trim().split('\n');
+  assert.equal(csv2.length,rows1.length);
+  const last1=rows1.at(-1).split(','),last2=csv2.at(-1).split(',');
+  assert.ok(Math.abs(+last2[0]-+last1[0]*2)<1e-3);
+  assert.deepEqual(last2.slice(1),last1.slice(1));
+  // Single Bent view leaves tears column empty.
+  const bentRows=buildDamageCsv([entry('bent',bent)],1).trim().split('\n');
+  assert.equal(bentRows[0],'time_s,tears,peak_strain,spread');
+  assert.equal(bentRows.at(-1).split(',')[1],'');
+  assert.ok(+bentRows.at(-1).split(',')[2]>0);
+  // A/B Live vs Bent merges timestamps and leaves bent_tears empty.
+  const abRows=buildDamageCsv([entry('live',live),entry('bent',bent)],1).trim().split('\n');
+  assert.equal(abRows[0],'time_s,live_tears,live_peak_strain,live_spread,bent_tears,bent_peak_strain,bent_spread');
+  assert.ok(abRows.length>=rows1.length);
+  const abLast=abRows.at(-1).split(',');
+  assert.equal(abLast.length,7);
+  assert.equal(+abLast[1],live.sim.tears);
+  assert.equal(abLast[4],'');
+  assert.ok(+abLast[5]>0&&+abLast[6]>1);
+  // A/B Live vs Bent at a sub-tick timestamp (2.003 s): last row must populate both views.
+  const liveSub=new LiveRun(s,def,plain),bentSub=new ChunkRun(s,def,{...plain,bent:true});
+  liveSub.to(2.003);bentSub.to(2.003);
+  const subRows=buildDamageCsv([entry('live',liveSub),entry('bent',bentSub)],1).trim().split('\n');
+  const subLast=subRows.at(-1).split(',');
+  assert.equal(subLast.length,7);
+  assert.ok(Math.abs(+subLast[0]-2.003)<1e-3);
+  assert.equal(+subLast[1],liveSub.sim.tears);
+  assert.ok(subLast[2]!==''&&subLast[3]!=='');
+  assert.equal(subLast[4],'');
+  assert.ok(+subLast[5]>0&&+subLast[6]>1);
+  // A/B Live (to 2s) vs Baked (to 15s) leaves live columns blank after 2s.
+  const lbRows=buildDamageCsv([entry('live',live),entry('baked',baked)],1).trim().split('\n');
+  assert.equal(lbRows[0],'time_s,live_tears,live_peak_strain,live_spread,baked_tears,baked_peak_strain,baked_spread');
+  const mid=lbRows.find(r=>+r.split(',')[0]>1.0&&+r.split(',')[0]<1.9).split(',');
+  assert.ok(mid[1]!==''&&mid[4]!=='');
+  const tail=lbRows.at(-1).split(',');
+  assert.ok(+tail[0]>10);
+  assert.deepEqual(tail.slice(1,4),['','','']);
+  assert.ok(+tail[4]>0&&+tail[5]>0&&+tail[6]>1);
 });

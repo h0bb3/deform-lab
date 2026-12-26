@@ -9,6 +9,7 @@ import {Effects} from './fx.js';
 import {scenarios,inward,place} from './scenarios.js';
 import {LiveRun,BakedRun,Story} from './runs.js';
 import {ChunkRun} from './chunks.js';
+import {buildDamageCsv} from './damage.js';
 import {clamp,mix,smooth} from './util.js';
 
 const $=id=>document.getElementById(id),query=new URLSearchParams(location.search);
@@ -17,6 +18,12 @@ const techniques={
   bent:{name:'Bent sections',short:'Bent',line:'Pieces that bend before they part'},
   baked:{name:'Baked',short:'Baked',line:'Solved once, then played back'},
   live:{name:'Live plates',short:'Live',line:'Every plate stretches, buckles and tears'},
+};
+const materials={
+  steel:{strength:50,ductility:50,title:'Balanced hull steel (1.00× strength, 20% stretch)'},
+  armour:{strength:80,ductility:45,title:'Heavy armour plate (2.30× strength, 18% stretch)'},
+  glass:{strength:40,ductility:12,title:'Brittle shattering hull (0.76× strength, 8% stretch)'},
+  alloy:{strength:28,ductility:82,title:'Soft ductile alloy (0.54× strength, 42% stretch)'},
 };
 const small=matchMedia('(max-width:820px),(max-height:480px)'),narrow=matchMedia('(max-width:560px),(max-width:740px) and (max-height:480px)'),shortTear=matchMedia('(max-width:740px) and (max-height:480px)'),reducedMotion=matchMedia('(prefers-reduced-motion:reduce)'),touch=matchMedia('(pointer:coarse)').matches;
 const pick=(v,list,other)=>list.includes(v)?v:other;
@@ -225,6 +232,17 @@ function sourceMoved(scene=state.scene){
 function hullChanged(){
   return state.size!==50||state.strength!==50||state.ductility!==50||state.energy!==50||sourceMoved();
 }
+const activeMaterial=()=>Object.keys(materials).find(k=>materials[k].strength===state.strength&&materials[k].ductility===state.ductility)??null;
+function setMaterial(name){
+  const m=materials[name];if(!m)return;
+  const used=[state.tech,...(state.compare?[state.other]:[])];
+  if(used.every(t=>t==='rigid'))return;
+  if(state.strength===m.strength&&state.ductility===m.ductility)return;
+  clearTimeout(pending);
+  state.strength=m.strength;state.ductility=m.ductility;
+  restart();
+  pushUrl(true);
+}
 function resetHull(){
   if(!hullChanged())return;
   clearTimeout(pending);
@@ -258,7 +276,7 @@ function linkFor(includeTime=false){
   u.search=s?'?'+s:'';u.hash='';
   return u.href;
 }
-let urlTimer=0,urlAt=0,lastUrl='',measuring=false,copyTimer=0,saveTimer=0;
+let urlTimer=0,urlAt=0,lastUrl='',measuring=false,copyTimer=0,saveTimer=0,csvTimer=0;
 function writeUrl(url){
   if(test||measuring||url===lastUrl)return;
   clearTimeout(urlTimer);lastUrl=url;urlAt=performance.now();
@@ -391,6 +409,32 @@ function syncSave(){
   const btn=$('savePng'),ok=canSave();
   if(ok)btn.removeAttribute('aria-disabled');else btn.setAttribute('aria-disabled','true');
   btn.title=ok?(state.compare?(state.wipe?'Save curtain comparison as PNG':'Save side-by-side comparison as PNG'):'Save current view as PNG'):'Waiting for all views to reach the same moment';
+}
+const canExportCsv=()=>views.length>0&&!baking();
+function syncCsv(){
+  const btn=$('exportCsv'),ok=canExportCsv();
+  if(ok)btn.removeAttribute('aria-disabled');else btn.setAttribute('aria-disabled','true');
+  btn.title=ok?(views.length>1?'Export A/B damage curves as CSV':'Export damage curve as CSV'):'Waiting for bake to finish';
+}
+function csvName(){
+  return `deform-${state.scene}-${state.tech}${views.length>1?'-vs-'+state.other:''}.csv`;
+}
+function damageCsv(){
+  return buildDamageCsv(views.map(v=>({tech:v.tech,hasSim:Boolean(v.run.sim),series:v.run.damageSeries(),at:t=>v.run.damageAt(t)})),metres()/1200);
+}
+function exportCsv(){
+  if(!canExportCsv())return;
+  const csv=damageCsv(),filename=csvName();
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+  const href=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=href;a.download=filename;
+  document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(href),30000);
+  clearTimeout(csvTimer);
+  const btn=$('exportCsv');
+  btn.textContent='Saved';btn.setAttribute('aria-label','CSV saved');btn.classList.add('saved');
+  $('announced').textContent='CSV saved';
+  csvTimer=setTimeout(()=>{btn.textContent='Export CSV';btn.setAttribute('aria-label','Export CSV');btn.classList.remove('saved');$('announced').textContent='';},1800);
 }
 function shadowRadius(){
   const v=views[0],box=v.run,k=orbit.target,d0=v.drift();
@@ -837,6 +881,7 @@ function readout(t){
   updateTear();
   updateDamage(at);
   syncSave();
+  syncCsv();
 }
 function draw(dt){
   const def=scenarios[state.scene];
@@ -946,6 +991,13 @@ function sync(redraw=true){
   // Sliders that do nothing for the chosen technique say so.
   const used=[state.tech,...(state.compare?[state.other]:[])],off={strength:used.every(t=>t==='rigid'),ductility:used.every(t=>t==='rigid'||t==='bent')};
   for(const k in off){$(k).disabled=off[k];$(k).parentElement.classList.toggle('off',off[k]);if(off[k])$(k+'Out').textContent='not used here';}
+  const mat=activeMaterial(),matOff=off.strength&&off.ductility;
+  $('materials').classList.toggle('off',matOff);
+  document.querySelectorAll('#materials button').forEach(b=>{
+    b.setAttribute('aria-pressed',String(b.dataset.material===mat));
+    if(matOff){b.setAttribute('aria-disabled','true');b.title='Not used by rigid sections';}
+    else{b.removeAttribute('aria-disabled');b.title=materials[b.dataset.material].title;}
+  });
   const hullBtn=$('resetHull');
   if(hullChanged())hullBtn.removeAttribute('aria-disabled');else hullBtn.setAttribute('aria-disabled','true');
   hullBtn.title=def.movable?'Reset hull sliders and strike point':'Reset hull sliders';
@@ -1123,7 +1175,8 @@ function wire(){
   };
   $('closePanel').onclick=()=>closePanel(true);
   small.addEventListener('change',()=>{if(!small.matches){closePanel();updateDamage(goal??state.t,true);}});
-  $('measure').onclick=measure;$('resetHull').onclick=resetHull;$('home').onclick=controls;$('savePng').onclick=savePng;
+  $('measure').onclick=measure;$('exportCsv').onclick=exportCsv;$('resetHull').onclick=resetHull;$('home').onclick=controls;$('savePng').onclick=savePng;
+  document.querySelectorAll('#materials button').forEach(b=>b.onclick=()=>{if(b.getAttribute('aria-disabled')==='true')return;setMaterial(b.dataset.material);});
   document.querySelectorAll('#angles button').forEach(b=>b.onclick=()=>setAngle(b.dataset.angle));
   addEventListener('keydown',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return;
@@ -1167,7 +1220,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,damageMetric:setDamageMetric,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,damageMetric:setDamageMetric,damageCsv,exportCsv,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();

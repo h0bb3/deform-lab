@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe|damage|cutaway ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe|damage|cutaway|materials ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe','damage','cutaway']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe','damage','cutaway','materials']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -1452,6 +1452,156 @@ def cutaway(b):
     check(f'phone 844x390 landscape Cutaway >=36px targets, zero overflow, 1 footer row ({pl})',pl['chkH']>=36 and pl['btnH']>=36 and pl['wide']==0 and rows_fn(pp)==1)
     check(f'zero page errors during cutaway suite ({errs})',len(errs)==0)
     pctx.close()
+def materials(b):
+    """Material presets (Steel / Armour / Glass / Alloy) and Damage over time CSV export (0 idle renders) on desktop & mobile."""
+    os.makedirs('shots',exist_ok=True)
+    rows_fn=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    hook="""()=>{if(window._matHooked)return;window._matHooked=true;window._mc={render:0};
+      const R=lab.stage.render.bind(lab.stage);lab.stage.render=(...a)=>{window._mc.render++;return R(...a);};}"""
+    mstate="()=>({str:lab.state.strength,duc:lab.state.ductility,sOut:strengthOut.textContent,dOut:ductilityOut.textContent,pressed:[...document.querySelectorAll('#materials button')].filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.dataset.material),dis:[...document.querySelectorAll('#materials button')].every(b=>b.getAttribute('aria-disabled')==='true'),resetDis:resetHull.getAttribute('aria-disabled')==='true',play:lab.state.playing,t:lab.state.t,qs:location.search})"
+    errs=[]
+    # Desktop 1440x900
+    ctx=b.new_context(viewport={'width':1440,'height':900},accept_downloads=True)
+    p=ctx.new_page();note(p,'materials-desk');p.on('pageerror',lambda e:errs.append(str(e)))
+    p.goto(url+'?scene=reactor&t=2.5&detail=low');p.wait_for_function('window.lab');settle(p)
+    p.wait_for_timeout(1000);p.evaluate(hook)
+    init=p.evaluate("""({
+      role:document.getElementById('materials').getAttribute('role'),
+      label:document.getElementById('materials').getAttribute('aria-label'),
+      names:[...document.querySelectorAll('#materials button')].map(b=>b.textContent),
+      wide:document.documentElement.scrollWidth-innerWidth
+    })""")
+    s0=p.evaluate(mstate)
+    check(f'desktop default material is Steel ({init}, {s0})',
+          init['role']=='group' and init['label']=='Material preset' and init['names']==['Steel','Armour','Glass','Alloy']
+          and init['wide']==0 and s0['pressed']==['steel'] and s0['str']==50 and s0['duc']==50 and s0['resetDis'] and not s0['dis'])
+    # Export CSV in single view while paused & settled -> 0 idle WebGL renders!
+    p.locator('#exportCsv').scroll_into_view_if_needed();p.wait_for_timeout(80)
+    p.evaluate('window._mc.render=0')
+    with p.expect_download(timeout=15000) as dl:p.click('#exportCsv')
+    f1='shots/deform-reactor-live.csv';dl.value.save_as(f1)
+    btn_saved=p.evaluate("({txt:exportCsv.textContent,lbl:exportCsv.getAttribute('aria-label'),cls:exportCsv.classList.contains('saved'),ann:announced.textContent,r:window._mc.render})")
+    p.wait_for_timeout(650)
+    r_after=p.evaluate('window._mc.render')
+    csv1=open(f1,encoding='utf-8').read().strip().splitlines()
+    last1=csv1[-1].split(',')
+    check(f'desktop single CSV export filename, Saved feedback, 0 idle renders ({dl.value.suggested_filename}, rows={len(csv1)}, r={btn_saved["r"]}/{r_after})',
+          dl.value.suggested_filename=='deform-reactor-live.csv' and btn_saved['txt']=='Saved'
+          and btn_saved['lbl']=='CSV saved' and btn_saved['cls'] and btn_saved['ann']=='CSV saved'
+          and btn_saved['r']==0 and r_after==0 and csv1[0]=='time_s,tears,peak_strain,spread'
+          and len(csv1)>20 and abs(float(last1[0])-2.5)<0.08 and int(last1[1])>50 and float(last1[2])>0.1 and float(last1[3])>1.0)
+    # Length scaling stretches time_s in CSV without changing damage values.
+    slide(p,'size',80);p.wait_for_timeout(120)
+    with p.expect_download(timeout=15000) as dl_len:p.click('#exportCsv')
+    f_len='shots/deform-reactor-live-long.csv';dl_len.value.save_as(f_len)
+    csv_len=open(f_len,encoding='utf-8').read().strip().splitlines()
+    last_len=csv_len[-1].split(',')
+    len_scale=p.evaluate('(Math.round(1200*5**((lab.state.size-50)/50)/10)*10)/1200')
+    check(f'CSV time_s scales with hull length ({last1[0]} -> {last_len[0]}, x{len_scale:.2f})',
+          len(csv_len)==len(csv1) and abs(float(last_len[0])-float(last1[0])*len_scale)<0.01 and last_len[1:]==last1[1:])
+    slide(p,'size',50);p.wait_for_timeout(80)
+    # Compare with Bent -> A/B CSV export at 0 idle renders!
+    p.check('#compare');p.select_option('#other','bent');settle(p)
+    p.wait_for_timeout(1000);p.evaluate('window._mc.render=0')
+    with p.expect_download(timeout=15000) as dl2:p.click('#exportCsv')
+    f2='shots/deform-reactor-live-vs-bent.csv';dl2.value.save_as(f2)
+    p.wait_for_timeout(650)
+    r_ab=p.evaluate('window._mc.render')
+    csv2=open(f2,encoding='utf-8').read().strip().splitlines()
+    last2=csv2[-1].split(',')
+    check(f'desktop A/B CSV export (Live vs Bent) has 7 columns, empty bent_tears, 0 idle renders ({dl2.value.suggested_filename}, r={r_ab})',
+          dl2.value.suggested_filename=='deform-reactor-live-vs-bent.csv' and r_ab==0
+          and csv2[0]=='time_s,live_tears,live_peak_strain,live_spread,bent_tears,bent_peak_strain,bent_spread'
+          and len(csv2)>20 and len(last2)==7 and int(last2[1])>50 and last2[4]=='' and float(last2[5])>0.05 and float(last2[6])>1.0)
+    # Capture desktop screenshot showing Damage over time + Export CSV + Hull + Material presets together.
+    p.locator('#materials').scroll_into_view_if_needed();p.wait_for_timeout(100)
+    p.screenshot(path='shots/materials-desk-csv.png')
+    p.uncheck('#compare');settle(p)
+    # Click Armour, Glass, Alloy presets -> sliders, URL, Reset hull, restart.
+    for key,exp_s,exp_d,exp_so,exp_do in (
+        ('armour',80,45,'2.30×','18 %'),
+        ('glass',40,12,'0.76×','8 %'),
+        ('alloy',28,82,'0.54×','42 %'),
+    ):
+        p.click(f'#materials button[data-material={key}]');p.wait_for_timeout(150)
+        st=p.evaluate(mstate)
+        check(f'desktop preset {key} sets {exp_s}/{exp_d}, restarts, syncs URL & Reset hull ({st})',
+              st['pressed']==[key] and st['str']==exp_s and st['duc']==exp_d and st['sOut']==exp_so and st['dOut']==exp_do
+              and not st['resetDis'] and st['play'] and st['t']<0 and f'strength={exp_s}' in st['qs'] and f'ductility={exp_d}' in st['qs'])
+    p.screenshot(path='shots/materials-desk-alloy.png')
+    # Active material preset keeps orange-tinted background even under hover.
+    alloy_bg=p.evaluate('getComputedStyle(document.querySelector("#materials button[data-material=alloy]")).backgroundColor')
+    check(f'hovered active material keeps orange tint ({alloy_bg})','240, 122, 53' in alloy_bg)
+    # Manual drag on strength slider un-presses preset; dragging back re-presses it.
+    slide(p,'strength',29);p.wait_for_timeout(60)
+    unp=p.evaluate(mstate)
+    slide(p,'strength',28);p.wait_for_timeout(60)
+    rep=p.evaluate(mstate)
+    check(f'manual slider drag un-presses Alloy and returning re-presses it ({unp["pressed"]} -> {rep["pressed"]})',
+          unp['pressed']==[] and rep['pressed']==['alloy'])
+    # Reset hull restores Steel (50/50) and clears URL params.
+    p.click('#resetHull');p.wait_for_timeout(150)
+    rst=p.evaluate(mstate)
+    check(f'Reset hull restores Steel (50/50) and clears strength/ductility URL params ({rst})',
+          rst['pressed']==['steel'] and rst['str']==50 and rst['duc']==50 and rst['resetDis']
+          and 'strength=' not in rst['qs'] and 'ductility=' not in rst['qs'])
+    # Opening URL with Glass values highlights Glass; Rigid-only disables #materials, Bent enables it.
+    p.goto(url+'?scene=reactor&strength=40&ductility=12&detail=low&t=1.2');p.wait_for_function('window.lab');settle(p)
+    g_url=p.evaluate(mstate)
+    check(f'URL ?strength=40&ductility=12 highlights Glass ({g_url["pressed"]})',g_url['pressed']==['glass'] and not g_url['resetDis'])
+    p.click('#techniques button[data-tech=rigid]');p.wait_for_timeout(150)
+    rig=p.evaluate(mstate)
+    p.click('#materials button[data-material=armour]',force=True);p.wait_for_timeout(100)
+    rig_after=p.evaluate(mstate)
+    p.click('#techniques button[data-tech=bent]');p.wait_for_timeout(150)
+    bnt=p.evaluate(mstate)
+    check(f'Rigid disables material presets cleanly and Bent re-enables them (rig={rig["dis"]}, bnt={bnt["dis"]})',
+          rig['dis'] and rig_after['str']==40 and rig_after['duc']==12 and not bnt['dis'])
+    p.close();ctx.close()
+    # Phone portrait 390x844, 360x740 and landscape 844x390
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True,accept_downloads=True)
+    pp=pctx.new_page();note(pp,'materials-phone');pp.on('pageerror',lambda e:errs.append(str(e)))
+    pp.goto(url+'?scene=reactor&tech=live&with=bent&t=2.0&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.wait_for_timeout(900);pp.evaluate(hook)
+    pp.tap('#more');pp.wait_for_timeout(350)
+    pp.locator('#exportCsv').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    pp.evaluate('window._mc.render=0')
+    with pp.expect_download(timeout=15000) as mdl:pp.tap('#exportCsv')
+    mf='shots/phone-deform.csv';mdl.value.save_as(mf)
+    pp.wait_for_timeout(450)
+    m_csv_r=pp.evaluate('window._mc.render')
+    pp.locator('#materials').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    mob=pp.evaluate("""({
+      matH:Math.min(...[...document.querySelectorAll('#materials button')].map(b=>b.getBoundingClientRect().height)),
+      csvH:exportCsv.getBoundingClientRect().height,
+      wide:document.documentElement.scrollWidth-innerWidth
+    })""")
+    check(f'phone 390 CSV export (0 idle renders) & >=44px touch targets ({mob}, r={m_csv_r})',
+          mdl.value.suggested_filename=='deform-reactor-live-vs-bent.csv' and m_csv_r==0
+          and mob['matH']>=44 and mob['csvH']>=44 and mob['wide']==0 and rows_fn(pp)==2)
+    pp.tap('#materials button[data-material=glass]');pp.wait_for_timeout(200)
+    mg=pp.evaluate(mstate)
+    glass_bg=pp.evaluate('getComputedStyle(document.querySelector("#materials button[data-material=glass]")).backgroundColor')
+    pp.screenshot(path='shots/materials-phone-portrait.png')
+    pp.locator('#resetHull').scroll_into_view_if_needed();pp.wait_for_timeout(100)
+    pp.tap('#resetHull');pp.wait_for_timeout(200)
+    mr=pp.evaluate(mstate)
+    check(f'phone 390 Glass tap (orange bg={glass_bg}) and Reset hull -> Steel ({mg["pressed"]} -> {mr["pressed"]})',
+          mg['pressed']==['glass'] and '240, 122, 53' in glass_bg and mg['str']==40 and mg['duc']==12 and mr['pressed']==['steel'] and mr['resetDis'])
+    pp.set_viewport_size({'width':360,'height':740});pp.wait_for_timeout(200)
+    check('phone 360 materials + CSV zero overflow & 2 footer rows',pp.evaluate(wide)==0 and rows_fn(pp)==2)
+    pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(250)
+    pp.locator('#materials').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    lm=pp.evaluate("""({
+      matH:Math.min(...[...document.querySelectorAll('#materials button')].map(b=>b.getBoundingClientRect().height)),
+      csvH:exportCsv.getBoundingClientRect().height,
+      wide:document.documentElement.scrollWidth-innerWidth
+    })""")
+    pp.screenshot(path='shots/materials-phone-landscape.png')
+    check(f'phone 844x390 landscape >=36px targets, zero overflow, 1 footer row ({lm})',
+          lm['matH']>=36 and lm['csvH']>=36 and lm['wide']==0 and rows_fn(pp)==1)
+    check(f'zero page errors during materials suite ({errs})',len(errs)==0)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -1506,5 +1656,6 @@ with sync_playwright() as pw:
     if 'wipe' in parts:wipe(b)
     if 'damage' in parts:damage(b)
     if 'cutaway' in parts:cutaway(b)
+    if 'materials' in parts:materials(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

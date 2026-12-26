@@ -62,10 +62,12 @@
         <text id="dmgX1" class="axis x" x="142" y="92" text-anchor="middle">7.5 s</text>
         <text id="dmgX2" class="axis x" x="250" y="92" text-anchor="end">15 s</text>
       </svg>
+      <button id="exportCsv" type="button" aria-label="Export CSV">Export CSV</button>
     </details>
   </section>
   <section>
     <h2>Hull</h2>
+    <div id="materials" role="group" aria-label="Material preset"><button type="button" data-material="steel" aria-pressed="true">Steel</button><button type="button" data-material="armour" aria-pressed="false">Armour</button><button type="button" data-material="glass" aria-pressed="false">Glass</button><button type="button" data-material="alloy" aria-pressed="false">Alloy</button></div>
     <div class="slide"><label for="size">Length</label><output id="sizeOut"></output><input id="size" type="range" min="0" max="100" value="50"></div>
     <div class="slide"><label for="strength">Strength</label><output id="strengthOut"></output><input id="strength" type="range" min="0" max="100" value="50"></div>
     <div class="slide"><label for="ductility">Stretch before tearing</label><output id="ductilityOut"></output><input id="ductility" type="range" min="0" max="100" value="50"></div>
