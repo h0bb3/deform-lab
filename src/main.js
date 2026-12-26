@@ -228,7 +228,7 @@ function linkFor(includeTime=false){
   u.search=s?'?'+s:'';u.hash='';
   return u.href;
 }
-let urlTimer=0,urlAt=0,lastUrl='',measuring=false,copyTimer=0;
+let urlTimer=0,urlAt=0,lastUrl='',measuring=false,copyTimer=0,saveTimer=0;
 function writeUrl(url){
   if(test||measuring||url===lastUrl)return;
   clearTimeout(urlTimer);lastUrl=url;urlAt=performance.now();
@@ -282,6 +282,20 @@ function restart(at=null,digits=1){
 let pending=0;
 function later(){clearTimeout(pending);pending=setTimeout(()=>restart(),180);}
 
+function viewBox(ignoreSheet=false){
+  const w=innerWidth,h=innerHeight,d=stage.dpr;
+  const plain=document.body.classList.contains('plain');
+  const right=small.matches||plain?0:296,
+    // On a phone the open sheet takes the lower part, and the ship moves up.
+    open=!ignoreSheet&&small.matches&&!plain&&document.body.classList.contains('open'),
+    foot=document.querySelector('footer').offsetHeight,
+    sheet=open&&h>w?$('panel').offsetHeight:0,
+    bottom=plain?0:foot+sheet;
+  const W=Math.min(view.width,Math.max(1,Math.round((w-right)*d))),y=Math.round(bottom*d),H=Math.max(1,view.height-y);
+  const stacked=views.length>1&&small.matches&&h>w;
+  const rects=views.length<2?[[0,y,W,H]]:stacked?[[0,y+(H>>1),W,H-(H>>1)],[0,y,W,H>>1]]:[[0,y,W>>1,H],[W>>1,y,W-(W>>1),H]];
+  return {x:0,y,W,H,stacked,rects,open,foot};
+}
 function layout(){
   const w=innerWidth,h=innerHeight,most=tier==='low'?1.6:tier==='medium'?1.5:2;
   let d=Math.min(devicePixelRatio||1,most);
@@ -289,20 +303,83 @@ function layout(){
   d*=scale;
   if(test&&query.has('dpr'))d=+query.get('dpr');
   if(stage.w!==w||stage.h!==h||stage.dpr!==d)stage.size(w,h,d);
-  const plain=document.body.classList.contains('plain');
-  const right=small.matches||plain?0:296,
-    // On a phone the open sheet takes the lower part, and the ship moves up.
-    open=small.matches&&!plain&&document.body.classList.contains('open'),
-    foot=document.querySelector('footer').offsetHeight,
-    sheet=open&&h>w?$('panel').offsetHeight:0,
-    bottom=plain?0:foot+sheet;
-  if(open&&h>480)document.documentElement.style.setProperty('--note-y',Math.round((h-foot-$('panel').offsetHeight)/2)+'px');
+  const box=viewBox(false);
+  if(box.open&&h>480)document.documentElement.style.setProperty('--note-y',Math.round((h-box.foot-$('panel').offsetHeight)/2)+'px');
   else document.documentElement.style.removeProperty('--note-y');
-  const W=Math.round((w-right)*d),H=Math.round((h-bottom)*d),y=Math.round(bottom*d),full=[0,y,W,H];
-  if(views.length<2)views[0]&&(views[0].rect=full);
-  else if(small.matches&&h>w){const k=H>>1;views[0].rect=[0,y+k,W,H-k];views[1].rect=[0,y,W,k];}
-  else{const k=W>>1;views[0].rect=[0,y,k,H];views[1].rect=[k,y,W-k,H];}
+  views.forEach((v,i)=>v.rect=box.rects[i]);
   wake();
+}
+function pngName(){
+  const real=state.t*metres()/1200,val=Math.abs(real)<5e-4?0:real;
+  return `deform-${state.scene}-${state.tech}${views.length>1?'-vs-'+state.other:''}-${val<0?'m':''}${Math.abs(val).toFixed(clockDigits)}s.png`;
+}
+const canSave=()=>views.length>0&&!stage?.lost&&!baking()&&views.every(v=>v.seen>=-8&&Math.abs(v.run.t-state.t)<1e-3);
+function syncSave(){
+  const btn=$('savePng'),ok=canSave();
+  if(ok)btn.removeAttribute('aria-disabled');else btn.setAttribute('aria-disabled','true');
+  btn.title=ok?(state.compare?'Save side-by-side comparison as PNG':'Save current view as PNG'):'Waiting for all views to reach the same moment';
+}
+function renderStill(){
+  const box=views[0].run,k=orbit.target;let far=300;const go=views[0].off??views[0].drift();
+  for(let i=0;i<box.N;i+=7){const d=Math.hypot(box.x[i*3]-k.x-go[0],box.x[i*3+1]-k.y-go[1],box.x[i*3+2]-k.z-go[2]);if(d>far)far=d;}
+  far=Math.min(far+40,1500);
+  stage.u.uStressView.value=state.stress?1:0;
+  stage.u.uDetail.value=clamp(metres()/1200,.35,5);
+  stage.u.uStreak.value=.05;
+  for(const v of views){
+    stage.u.uTime.value=v.run.t;aim(state.t,0,v,true);
+    stage.render(v,{focus:k.clone().add(new Vector3(...v.off)),radius:far,exposure});
+  }
+}
+function savePng(){
+  if(!canSave())return;
+  const shot=viewBox(true),prev=views.map(v=>v.rect);
+  const swapped=prev.some((r,i)=>r.some((n,j)=>n!==shot.rects[i][j]));
+  if(swapped)views.forEach((v,i)=>v.rect=shot.rects[i]);
+  renderStill();
+  const sy=Math.max(0,view.height-(shot.y+shot.H)),sw=Math.min(shot.W,view.width-shot.x),sh=Math.min(shot.H,view.height-sy);
+  const out=document.createElement('canvas');out.width=sw;out.height=sh;
+  const ctx=out.getContext('2d');
+  ctx.drawImage(view,shot.x,sy,sw,sh,0,0,sw,sh);
+  if(swapped){stage.clear();views.forEach((v,i)=>v.rect=prev[i]);renderStill();}
+  if(views.length>1){
+    const dpr=stage.dpr,lw=Math.max(1,Math.round(dpr));
+    const nameA=techniques[views[0].tech].name,nameB=techniques[views[1].tech].name;
+    ctx.fillStyle='rgba(255,255,255,0.25)';
+    ctx.save();
+    const drawText=()=>{
+      ctx.font=`600 ${Math.round(14*dpr)}px "Inter",system-ui,-apple-system,"Segoe UI",sans-serif`;
+      ctx.fillStyle='#e9e6df';ctx.shadowColor='#000';ctx.shadowBlur=8*dpr;ctx.shadowOffsetY=1*dpr;
+    };
+    if(shot.stacked){
+      const mid=sh-shot.rects[1][3];
+      ctx.fillRect(0,mid-Math.floor(lw/2),sw,lw);
+      drawText();
+      ctx.textAlign='left';ctx.textBaseline='bottom';ctx.fillText(nameA,16*dpr,mid-10*dpr);
+      ctx.textBaseline='top';ctx.fillText(nameB,16*dpr,mid+10*dpr);
+    }else{
+      const mid=shot.rects[1][0];
+      ctx.fillRect(mid-Math.floor(lw/2),0,lw,sh);
+      drawText();
+      ctx.textBaseline='bottom';
+      ctx.textAlign='right';ctx.fillText(nameA,mid-14*dpr,sh-16*dpr);
+      ctx.textAlign='left';ctx.fillText(nameB,mid+14*dpr,sh-16*dpr);
+    }
+    ctx.restore();
+  }
+  const filename=pngName();
+  const finish=href=>{
+    const a=document.createElement('a');a.href=href;a.download=filename;
+    document.body.append(a);a.click();a.remove();
+    if(href.startsWith('blob:'))setTimeout(()=>URL.revokeObjectURL(href),30000);
+    clearTimeout(saveTimer);
+    const btn=$('savePng');
+    btn.textContent='Saved';btn.setAttribute('aria-label','PNG saved');btn.classList.add('saved');
+    $('announced').textContent='PNG saved';
+    saveTimer=setTimeout(()=>{btn.textContent='Save PNG';btn.setAttribute('aria-label','Save PNG');btn.classList.remove('saved');$('announced').textContent='';},1800);
+  };
+  if(out.toBlob)out.toBlob(b=>finish(b?URL.createObjectURL(b):out.toDataURL('image/png')),'image/png');
+  else finish(out.toDataURL('image/png'));
 }
 function pace(t){
   const real=1200/metres();
@@ -374,18 +451,18 @@ function strikeAt(cx,cy){
   def.source=def.short==='Blast'?[c[0],c[1]*.3,c[2]*.3]:c;
   restart();
 }
-function aim(t,dt,v){
+function aim(t,dt,v,steady=false){
   const go=v.drift(),raw=orbit.raw;
   const o=orbit,cam=stage.camera;
-  if(!o.held&&state.pace==='cinematic'&&state.playing)o.idle+=dt;
+  if(!steady&&!o.held&&state.pace==='cinematic'&&state.playing)o.idle+=dt;
   // The untouched camera drifts round the wreck and comes a little closer.
   const drift=o.idle*.021,close=1-.08*smooth(o.idle,0,16);
   v.frame(cam);
   // Both cameras step back together when pieces fly apart.
   const apart=o.held?o.apart??1:o.apart=clamp(Math.max(...views.map(v=>v.spread())),1,1.5);
   const yaw=o.yaw+drift,pitch=o.pitch,d=raw?o.dist:o.dist*close*v.base.scale*apart;
-  if(dt>0){shake*=Math.exp(-dt*1.6);if(shake<5e-3)shake=0;}
-  const s=state.pace==='cinematic'&&!reducedMotion.matches?shake*shake*7:0,n=performance.now()*.001;
+  if(!steady&&dt>0){shake*=Math.exp(-dt*1.6);if(shake<5e-3)shake=0;}
+  const s=!steady&&state.pace==='cinematic'&&!reducedMotion.matches?shake*shake*7:0,n=performance.now()*.001;
   cam.position.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(d).add(o.target);
   const at=o.target.clone();
   const off=raw?go:[v.base.shift.x+go[0],v.base.shift.y+go[1],v.base.shift.z+go[2]];v.off=off;
@@ -487,6 +564,7 @@ function readout(t){
   if(atStart)$('stepBack').setAttribute('aria-disabled','true');else $('stepBack').removeAttribute('aria-disabled');
   if(atEnd)$('stepFwd').setAttribute('aria-disabled','true');else $('stepFwd').removeAttribute('aria-disabled');
   updateTear();
+  syncSave();
 }
 function draw(dt){
   const def=scenarios[state.scene];
@@ -646,7 +724,7 @@ function wire(){
   };
   $('closePanel').onclick=()=>closePanel(true);
   small.addEventListener('change',()=>{if(!small.matches)closePanel();});
-  $('measure').onclick=measure;$('resetHull').onclick=resetHull;$('home').onclick=controls;
+  $('measure').onclick=measure;$('resetHull').onclick=resetHull;$('home').onclick=controls;$('savePng').onclick=savePng;
   addEventListener('keydown',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return;
     if(e.key==='Escape'&&!e.defaultPrevented&&small.matches&&!document.body.classList.contains('plain')&&document.body.classList.contains('open')){
@@ -666,7 +744,7 @@ function wire(){
   addEventListener('resize',layout);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopLoop();else wake();});
   reducedMotion.addEventListener('change',()=>wake());
-  view.addEventListener('webglcontextlost',e=>{e.preventDefault();stage.lost=true;stopLoop();failure('The graphics card dropped the page. Reload to continue.');});
+  view.addEventListener('webglcontextlost',e=>{e.preventDefault();stage.lost=true;stopLoop();syncSave();failure('The graphics card dropped the page. Reload to continue.');});
 }
 async function measure(){
   const keep={...state};$('measure').disabled=true;measuring=true;
@@ -688,7 +766,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,link:linkFor,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();

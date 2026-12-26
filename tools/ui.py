@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
-import sys
+import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -502,6 +502,181 @@ def panel(b):
     pp.set_viewport_size({'width':1440,'height':900});pp.wait_for_timeout(200)
     check('resizing open mobile drawer to desktop clears body.open, hides Close bar, and keeps focus',pp.evaluate("!document.body.classList.contains('open')&&more.getAttribute('aria-expanded')==='false'&&closePanel.offsetParent===null&&getComputedStyle(panel).visibility==='visible'&&panel.getBoundingClientRect().width>200&&document.activeElement===size"))
     pctx.close()
+def read_png(path):
+    data=open(path,'rb').read()
+    if data[:8]!=b'\x89PNG\r\n\x1a\n':raise ValueError('bad png signature')
+    pos,idat,w,h,bd,ct,ended=8,bytearray(),0,0,0,0,False
+    while pos<len(data):
+        ln=struct.unpack('>I',data[pos:pos+4])[0];tag=data[pos+4:pos+8];chunk=data[pos+8:pos+8+ln];pos+=12+ln
+        if tag==b'IHDR':w,h,bd,ct=struct.unpack('>IIBB',chunk[:10])
+        elif tag==b'IDAT':idat.extend(chunk)
+        elif tag==b'IEND':ended=True;break
+    if not ended or bd!=8 or ct not in(2,6) or w<1 or h<1:raise ValueError(f'bad png header {w}x{h} bd={bd} ct={ct}')
+    bpp=4 if ct==6 else 3;raw=zlib.decompress(bytes(idat));stride=w*bpp
+    if len(raw)!=h*(stride+1):raise ValueError('unexpected decompressed size')
+    rows=[];prev=bytes(stride)
+    for y in range(h):
+        o=y*(stride+1);ft=raw[o];cur=bytearray(raw[o+1:o+1+stride])
+        if ft==1:
+            for i in range(bpp,stride):cur[i]=(cur[i]+cur[i-bpp])&255
+        elif ft==2:
+            for i in range(stride):cur[i]=(cur[i]+prev[i])&255
+        elif ft==3:
+            for i in range(stride):cur[i]=(cur[i]+(((cur[i-bpp] if i>=bpp else 0)+prev[i])>>1))&255
+        elif ft==4:
+            for i in range(stride):
+                a=cur[i-bpp] if i>=bpp else 0;b=prev[i];c=prev[i-bpp] if i>=bpp else 0
+                p=a+b-c;pa=abs(p-a);pb=abs(p-b);pc=abs(p-c)
+                cur[i]=(cur[i]+(a if pa<=pb and pa<=pc else b if pb<=pc else c))&255
+        elif ft!=0:raise ValueError(f'unsupported png filter {ft}')
+        rows.append(cur);prev=cur
+    return w,h,bpp,rows
+def png_nonblank(w,h,bpp,rows):
+    lum=[];colors=set()
+    for y in range(0,h,max(1,h//60)):
+        r=rows[y]
+        for x in range(0,w,max(1,w//80)):
+            i=x*bpp;c=(r[i],r[i+1],r[i+2]);lum.append((c[0]+c[1]+c[2])/3);colors.add((c[0]>>3,c[1]>>3,c[2]>>3))
+    return max(lum)>100 and (max(lum)-min(lum))>80 and len(colors)>20
+def png_has_text(bpp,rows,x0,y0,x1,y1):
+    hits=0
+    for y in range(max(0,y0),min(len(rows),y1)):
+        r=rows[y]
+        for x in range(max(0,x0),min(len(r)//bpp,x1)):
+            i=x*bpp
+            if r[i]>175 and r[i+1]>170 and r[i+2]>160:hits+=1
+    return hits>=12
+def png(b):
+    """Save PNG in single and Compare with views on desktop and mobile; verify valid non-blank PNG, divider, labels, and no state/camera shift."""
+    os.makedirs('shots',exist_ok=True)
+    snap="()=>({t:lab.state.t,runs:lab.views.map(v=>v.run.t),play:lab.state.playing,yaw:lab.orbit.yaw,pitch:lab.orbit.pitch,dist:lab.orbit.dist,target:lab.orbit.target.toArray(),idle:lab.orbit.idle})"
+    rows_fn=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    # Desktop 1440x900: single view (paused) and Compare with view (paused + playing).
+    ctx=b.new_context(viewport={'width':1440,'height':900},accept_downloads=True)
+    p=ctx.new_page();note(p,'png-desk')
+    p.goto(url+'?scene=reactor&t=1.2&detail=low');p.wait_for_function('window.lab');settle(p);p.wait_for_timeout(1100)
+    p.locator('#savePng').scroll_into_view_if_needed();p.wait_for_timeout(100)
+    p.screenshot(path='shots/png-desk-ui.png')
+    before=p.evaluate(snap)
+    with p.expect_download(timeout=15000) as dl:
+        p.click('#savePng')
+    d1=dl.value;f1='shots/png-desk-single.png';d1.save_as(f1)
+    after=p.evaluate(snap)
+    saved_ui=p.evaluate("({text:savePng.textContent,aria:savePng.getAttribute('aria-label'),ann:announced.textContent})")
+    w1,h1,bpp1,r1=read_png(f1)
+    check(f'desktop single PNG valid & non-blank ({d1.suggested_filename}, {w1}x{h1})',d1.suggested_filename=='deform-reactor-live-1.2s.png' and w1>=1140 and h1>=836 and png_nonblank(w1,h1,bpp1,r1))
+    check(f'desktop single Save PNG keeps time, camera and paused state unchanged ({saved_ui})',before==after and saved_ui=={'text':'Saved','aria':'PNG saved','ann':'PNG saved'})
+    # Verify idle loop stays stopped after Save PNG on paused settled frame.
+    p.evaluate("()=>{window._r=0;const R=lab.stage.render.bind(lab.stage);lab.stage.render=(...a)=>{window._r++;return R(...a);};}")
+    p.wait_for_timeout(700)
+    check('paused idle render stays at 0 after Save PNG',p.evaluate('window._r')==0)
+    # Compare with view (desktop side-by-side).
+    p.goto(url+'?scene=collision&tech=live&with=bent&t=2.5&detail=low');p.wait_for_function('window.lab');settle(p)
+    p.locator('#savePng').scroll_into_view_if_needed();p.wait_for_timeout(100)
+    before2=p.evaluate(snap)
+    with p.expect_download(timeout=15000) as dl:
+        p.click('#savePng')
+    d2=dl.value;f2='shots/png-desk-compare.png';d2.save_as(f2)
+    after2=p.evaluate(snap)
+    w2,h2,bpp2,r2=read_png(f2)
+    mid=w2//2
+    div_diff=sum(((r2[y][mid*bpp2]+r2[y][mid*bpp2+1]+r2[y][mid*bpp2+2])/3)-((r2[y][(mid-6)*bpp2]+r2[y][(mid+6)*bpp2])/2) for y in range(20,h2-60,4))/len(range(20,h2-60,4))
+    lbl_l=png_has_text(bpp2,r2,mid-160,h2-44,mid-8,h2-8)
+    lbl_r=png_has_text(bpp2,r2,mid+8,h2-44,mid+180,h2-8)
+    check(f'desktop compare PNG valid, non-blank, divider (+{div_diff:.0f}) & labels ({d2.suggested_filename}, {w2}x{h2})',d2.suggested_filename=='deform-collision-live-vs-bent-2.5s.png' and w2>=1140 and h2>=836 and png_nonblank(w2,h2,bpp2,r2) and div_diff>12 and lbl_l and lbl_r)
+    check('desktop compare Save PNG keeps time and camera unchanged',before2==after2 and p.evaluate(wide)==0)
+    # Save PNG while playing must not pause playback.
+    p.click('#play');p.wait_for_timeout(200)
+    with p.expect_download(timeout=15000) as dl:
+        p.click('#savePng')
+    d3=dl.value;f3='shots/png-desk-playing.png';d3.save_as(f3)
+    w3,h3,bpp3,r3=read_png(f3)
+    check(f'Save PNG while playing stays playing and outputs valid PNG ({d3.suggested_filename})',p.evaluate('lab.state.playing') and png_nonblank(w3,h3,bpp3,r3))
+    # Negative time avoids double hyphen in filename.
+    p.goto(url+'?scene=reactor&t=-1.2&detail=low');p.wait_for_function('window.lab');settle(p)
+    with p.expect_download(timeout=15000) as dl:
+        p.click('#savePng')
+    dm=dl.value
+    check(f'negative time uses m-prefix instead of -- ({dm.suggested_filename})',dm.suggested_filename=='deform-reactor-live-m1.2s.png')
+    # Mid-compare catch-up disables Save PNG until all views reach the same moment.
+    p.goto(url+'?scene=reactor&t=2.5&detail=low');p.wait_for_function('window.lab');settle(p)
+    downloads=[];p.on('download',lambda d:downloads.append(d))
+    p.locator('#compare').set_checked(True)
+    mid_cmp=p.evaluate("({dis:savePng.getAttribute('aria-disabled'),runs:lab.views.map(v=>v.run.t),t:lab.state.t})")
+    p.click('#savePng',force=True);p.wait_for_timeout(60)
+    mid_click=p.evaluate("({text:savePng.textContent,focus:document.activeElement===savePng})")
+    check(f'mid-compare catch-up disables Save PNG without downloading ({mid_cmp}, dl={len(downloads)})',mid_cmp['dis']=='true' and len(downloads)==0 and mid_click['text']=='Save PNG' and mid_click['focus'])
+    settle(p)
+    with p.expect_download(timeout=15000) as dl:
+        p.click('#savePng')
+    dc=dl.value;fc='shots/png-desk-catchup.png';dc.save_as(fc)
+    wc,hc,bppc,rc=read_png(fc)
+    check(f'Save PNG re-enables once catch-up finishes ({dc.suggested_filename})',p.get_attribute('#savePng','aria-disabled') is None and dc.suggested_filename=='deform-reactor-live-vs-rigid-2.5s.png' and png_nonblank(wc,hc,bppc,rc))
+    # Mid-bake disables Save PNG until baking completes and lands on goal.
+    p2=ctx.new_page();note(p2,'png-bake')
+    dl_bake=[];p2.on('download',lambda d:dl_bake.append(d))
+    p2.goto(url+'?tech=baked&t=2.5&detail=medium');p2.wait_for_function('window.lab')
+    bake_dis=p2.evaluate("({dis:savePng.getAttribute('aria-disabled'),ready:lab.views[0].run.ready})")
+    if bake_dis['ready']<1:
+        p2.click('#savePng',force=True);p2.wait_for_timeout(80)
+    bake_after=p2.evaluate("({ready:lab.views[0].run.ready,text:savePng.textContent})")
+    check(f'mid-bake disables Save PNG without downloading ({bake_dis}, after={bake_after}, dl={len(dl_bake)})',bake_dis['ready']<1 and bake_dis['dis']=='true' and len(dl_bake)==0 and bake_after['text']=='Save PNG')
+    settle(p2)
+    with p2.expect_download(timeout=15000) as dl:
+        p2.click('#savePng')
+    db=dl.value;fb='shots/png-desk-baked.png';db.save_as(fb)
+    wb,hb,bppb,rb=read_png(fb)
+    check(f'Save PNG re-enables after bake finishes ({db.suggested_filename})',p2.get_attribute('#savePng','aria-disabled') is None and db.suggested_filename=='deform-reactor-baked-2.5s.png' and png_nonblank(wb,hb,bppb,rb))
+    p2.close()
+    ctx.close()
+    # Phone portrait 390x844 and landscape 844x390 with open Controls drawer in Compare with view.
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True,accept_downloads=True)
+    pp=pctx.new_page();note(pp,'png-phone')
+    pp.goto(url+'?scene=collision&tech=live&with=bent&t=2.5&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.tap('#more');pp.wait_for_timeout(350)
+    pp.locator('#savePng').scroll_into_view_if_needed();pp.wait_for_timeout(150)
+    pp.screenshot(path='shots/png-phone-portrait-ui.png')
+    p_before=pp.evaluate(snap)
+    with pp.expect_download(timeout=15000) as dl:
+        pp.tap('#savePng')
+    dp=dl.value;fp='shots/png-phone-portrait-compare.png';dp.save_as(fp)
+    p_after=pp.evaluate(snap)
+    # Wait for Saved label to revert, then compare panel region to confirm zero ghost image behind #panel.
+    pp.wait_for_timeout(2000)
+    pp.evaluate("document.activeElement?.blur()")
+    pp.screenshot(path='shots/png-phone-portrait-after.png')
+    wb0,hb0,b0,rb0=read_png('shots/png-phone-portrait-ui.png')
+    wa0,ha0,a0,ra0=read_png('shots/png-phone-portrait-after.png')
+    pbox,sbox=pp.evaluate("(()=>{const r=panel.getBoundingClientRect(),s=savePng.getBoundingClientRect();return [[Math.round(r.left*2),Math.round(r.top*2),Math.round(r.right*2),Math.round(r.bottom*2)],[Math.round(s.left*2)-4,Math.round(s.top*2)-4,Math.round(s.right*2)+4,Math.round(s.bottom*2)+4]]})()")
+    ghost_max=0
+    for y in range(max(0,pbox[1]+4),min(hb0,pbox[3]-4),4):
+        for x in range(max(0,pbox[0]+4),min(wb0,pbox[2]-4),4):
+            if sbox[0]<=x<=sbox[2] and sbox[1]<=y<=sbox[3]:continue
+            ib=x*b0;ia=x*a0
+            d=max(abs(rb0[y][ib]-ra0[y][ia]),abs(rb0[y][ib+1]-ra0[y][ia+1]),abs(rb0[y][ib+2]-ra0[y][ia+2]))
+            if d>ghost_max:ghost_max=d
+    check(f'phone 390 panel background has no ghost image after Save PNG (max diff={ghost_max})',ghost_max<=3)
+    wp,hp,bppp,rp=read_png(fp)
+    pmid=hp//2
+    pdiv=sum(((rp[pmid][x*bppp]+rp[pmid][x*bppp+1]+rp[pmid][x*bppp+2])/3)-((rp[pmid-8][x*bppp]+rp[pmid+8][x*bppp])/2) for x in range(20,wp-20,6))/len(range(20,wp-20,6))
+    pl_top=png_has_text(bppp,rp,10,pmid-70,300,pmid-8)
+    pl_bot=png_has_text(bppp,rp,10,pmid+8,300,pmid+70)
+    check(f'phone 390 compare PNG full portrait height, non-blank, divider (+{pdiv:.0f}) & labels ({dp.suggested_filename}, {wp}x{hp})',dp.suggested_filename=='deform-collision-live-vs-bent-2.5s.png' and hp>wp and hp>=1000 and png_nonblank(wp,hp,bppp,rp) and pdiv>12 and pl_top and pl_bot)
+    check('phone 390 Save PNG keeps time, camera, 2 footer rows and zero overflow',p_before==p_after and pp.evaluate(wide)==0 and rows_fn(pp)==2)
+    # Landscape 844x390.
+    pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(300)
+    pp.locator('#savePng').scroll_into_view_if_needed();pp.wait_for_timeout(150)
+    pp.screenshot(path='shots/png-phone-landscape-ui.png')
+    with pp.expect_download(timeout=15000) as dl:
+        pp.tap('#savePng')
+    dl_l=dl.value;fl='shots/png-phone-landscape-compare.png';dl_l.save_as(fl)
+    wl,hl,bppl,rl=read_png(fl)
+    lmid=wl//2
+    ldiv=sum(((rl[y][lmid*bppl]+rl[y][lmid*bppl+1]+rl[y][lmid*bppl+2])/3)-((rl[y][(lmid-8)*bppl]+rl[y][(lmid+8)*bppl])/2) for y in range(20,hl-80,4))/len(range(20,hl-80,4))
+    ll_l=png_has_text(bppl,rl,lmid-260,hl-75,lmid-10,hl-10)
+    ll_r=png_has_text(bppl,rl,lmid+10,hl-75,lmid+300,hl-10)
+    check(f'phone 844x390 compare PNG valid landscape, non-blank, divider (+{ldiv:.0f}) & labels ({dl_l.suggested_filename}, {wl}x{hl})',dl_l.suggested_filename=='deform-collision-live-vs-bent-2.5s.png' and wl>hl and png_nonblank(wl,hl,bppl,rl) and ldiv>12 and ll_l and ll_r and pp.evaluate(wide)==0 and rows_fn(pp)==1)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -550,5 +725,6 @@ with sync_playwright() as pw:
     if 'hull' in parts:hull(b)
     if 'idle' in parts:idle(b)
     if 'panel' in parts:panel(b)
+    if 'png' in parts:png(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

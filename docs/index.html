@@ -51,13 +51,16 @@ td{text-align:right;padding:3px 0;border-top:1px solid var(--line)}
 tbody th{color:#c9c8c3;border-top:1px solid var(--line)}
 tr.now th{color:var(--hot)}
 #fine{color:var(--dim);font-size:12px;margin:8px 0}
-#measure,#resetHull,#home{border:1px solid #ffffff40;width:100%}#resetHull{margin-top:4px}#home{margin-top:8px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+#measure,#resetHull,#home,#savePng{border:1px solid #ffffff40;width:100%}#resetHull{margin-top:4px}
+.actions button{padding:0 6px;white-space:nowrap}
+#savePng.saved{color:var(--hot)}
 #measure:disabled{cursor:default}
-#resetHull[aria-disabled=true]{opacity:.35;cursor:default}
+#resetHull[aria-disabled=true],#savePng[aria-disabled=true]{opacity:.35;cursor:default}
 .off label{color:var(--dim)}.off input{opacity:.35;cursor:default}
 #legend{margin:0 0 6px;color:#c9c8c3;font-size:13px}#legend i{display:inline-block;width:10px;height:10px;margin:0 5px 0 0}#legend i+i,#legend i:not(:first-child){margin-left:10px}
 .press{background:#4aa8ff}.pull{background:#ff8a2a}.torn{background:#fff3c4}
-#measure:not(:disabled):hover,#resetHull:not([aria-disabled=true]):hover,#home:hover,#again:hover,#play:hover,#more:hover,#closePanel:hover,#share:hover,#firstTear:hover,#step button:not([aria-disabled=true]):hover{background:#ffffff14}
+#measure:not(:disabled):hover,#resetHull:not([aria-disabled=true]):hover,#home:hover,#savePng:not([aria-disabled=true]):hover,#again:hover,#play:hover,#more:hover,#closePanel:hover,#share:hover,#firstTear:hover,#step button:not([aria-disabled=true]):hover{background:#ffffff14}
 footer button{white-space:nowrap}
 #share{min-width:86px}
 #share.copied{color:var(--hot)}
@@ -209,7 +212,7 @@ body.plain #note{left:50%;top:45%}
     <label class="check"><input type="checkbox" id="stress"><span>Show strain</span></label>
     <p id="legend" hidden><i class="press"></i>pressed <i class="pull"></i>stretched <i class="torn"></i>torn</p>
     <div class="row"><label for="quality">Detail</label><select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
-    <button id="home" type="button">Reset camera</button>
+    <div class="actions"><button id="home" type="button">Reset camera</button><button id="savePng" type="button" aria-label="Save PNG">Save PNG</button></div>
   </section>
 </aside>
 <footer>
@@ -225,6 +228,6 @@ body.plain #note{left:50%;top:45%}
 </footer>
 <p id="note" role="status" hidden></p>
 <span id="announced" class="sr" role="status"></span>
-<script type="module" src="lab.js?v=4818a8f6fdde"></script>
+<script type="module" src="lab.js?v=882d14ae171f"></script>
 </body>
 </html>

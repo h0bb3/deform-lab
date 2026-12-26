@@ -65,6 +65,12 @@ export class Stage{
     for(const k of ['full','half'])this[k]?.dispose();
     this.chain?.forEach(t=>t.dispose());this.targets=null;
   }
+  clear(){
+    const R=this.renderer;
+    R.setRenderTarget(null);R.setScissorTest(false);
+    R.setViewport(0,0,this.gl.drawingBufferWidth,this.gl.drawingBufferHeight);
+    R.setClearColor(0,1);R.clear(true,false,false);
+  }
   // Buffers fit one view. In a comparison each view gets half the screen.
   buffers(w,h){
     if(this.targets===w+'x'+h)return;
