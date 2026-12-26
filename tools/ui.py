@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -677,6 +677,103 @@ def png(b):
     ll_r=png_has_text(bppl,rl,lmid+10,hl-75,lmid+300,hl-10)
     check(f'phone 844x390 compare PNG valid landscape, non-blank, divider (+{ldiv:.0f}) & labels ({dl_l.suggested_filename}, {wl}x{hl})',dl_l.suggested_filename=='deform-collision-live-vs-bent-2.5s.png' and wl>hl and png_nonblank(wl,hl,bppl,rl) and ldiv>12 and ll_l and ll_r and pp.evaluate(wide)==0 and rows_fn(pp)==1)
     pctx.close()
+def cam(b):
+    """Camera angle presets (Quarter / Side / Top / Bow) and keyboard shortcuts reference on desktop and phone."""
+    # Desktop 1440x900
+    p=b.new_page(viewport={'width':1440,'height':900});note(p,'cam-desk')
+    p.goto(url+'?scene=reactor&t=2.5&detail=low');p.wait_for_function('window.lab');settle(p)
+    p.evaluate("""(()=>{
+      window.__camRenders=0;
+      const orig=lab.stage.render.bind(lab.stage);
+      lab.stage.render=function(...a){window.__camRenders++;return orig(...a);};
+    })()""")
+    p.wait_for_timeout(150)
+    init=p.evaluate("""({
+      pressed:[...document.querySelectorAll('#angles button')].map(b=>[b.dataset.angle,b.getAttribute('aria-pressed')]),
+      keysVis:getComputedStyle(keys).display!=='none',
+      keysText:keys.textContent,
+      wide:document.documentElement.scrollWidth-innerWidth
+    })""")
+    check(f'desktop initial Quarter active and shortcuts readable ({init["keysVis"]})',
+          init['pressed']==[['quarter','true'],['side','false'],['top','false'],['bow','false']]
+          and init['keysVis'] and all(k in init['keysText'] for k in ('Space','←/→','T','R','H')) and init['wide']==0)
+    # Paused angle switches wake on-demand render, stay paused at exact time, and update framing.
+    t0=p.evaluate('lab.state.t')
+    for a,exp_yaw,exp_pitch in (('side',0.0,0.0),('top',0.0,1.48),('bow',1.5708,0.16),('quarter',0.56,0.17)):
+        p.evaluate('window.__camRenders=0')
+        p.click(f'#angles button[data-angle={a}]');p.wait_for_timeout(180)
+        st=p.evaluate("""({
+          angle:lab.orbit.angle,preset:lab.orbit.preset,yaw:lab.orbit.yaw,pitch:lab.orbit.pitch,
+          t:lab.state.t,play:lab.state.playing,renders:window.__camRenders,
+          fitted:lab.views.map(v=>v.fitted),
+          pressed:[...document.querySelectorAll('#angles button')].filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.dataset.angle)
+        })""")
+        p.evaluate('window.__camRenders=0');p.wait_for_timeout(200)
+        still=p.evaluate('window.__camRenders')
+        check(f'desktop paused {a}: wakes render ({st["renders"]}), settles ({still}), fits {st["fitted"]}',
+              st['angle']==a and st['preset']==a and st['pressed']==[a]
+              and abs(st['yaw']-exp_yaw)<1e-2 and abs(st['pitch']-exp_pitch)<1e-2
+              and abs(st['t']-t0)<1e-6 and not st['play'] and st['renders']>=1 and still==0
+              and all(f.startswith(a+'|') for f in st['fitted']))
+    # Drag clears active preset highlight; Reset camera restores Quarter.
+    p.click('#angles button[data-angle=side]');p.wait_for_timeout(120)
+    p.mouse.move(500,450);p.mouse.down();p.mouse.move(560,420,steps=4);p.mouse.up();p.wait_for_timeout(120)
+    dragged=p.evaluate("""({angle:lab.orbit.angle,preset:lab.orbit.preset,pressed:[...document.querySelectorAll('#angles button')].filter(b=>b.getAttribute('aria-pressed')==='true').length})""")
+    check(f'drag clears active angle highlight while keeping preset stable ({dragged})',dragged['angle'] is None and dragged['preset']=='side' and dragged['pressed']==0)
+    p.click('#home');p.wait_for_timeout(120)
+    reset_st=p.evaluate("({angle:lab.orbit.angle,preset:lab.orbit.preset,q:document.querySelector('#angles button[data-angle=quarter]').getAttribute('aria-pressed')})")
+    check(f'Reset camera restores Quarter ({reset_st})',reset_st['angle']=='quarter' and reset_st['preset']=='quarter' and reset_st['q']=='true')
+    # Compare with preserves selected angle and frames both views identically.
+    p.click('#angles button[data-angle=top]');p.wait_for_timeout(120)
+    p.locator('#compare').set_checked(True);settle(p)
+    cmp_st=p.evaluate("({angle:lab.orbit.angle,preset:lab.orbit.preset,fitted:lab.views.map(v=>v.fitted),t:lab.state.t,runs:lab.views.map(v=>v.run.t),play:lab.state.playing})")
+    check(f'Compare with preserves Top angle on both panes ({cmp_st})',
+          cmp_st['angle']=='top' and cmp_st['preset']=='top' and len(cmp_st['fitted'])==2
+          and all(f.startswith('top|') for f in cmp_st['fitted']) and not cmp_st['play']
+          and all(abs(r-t0)<1e-6 for r in [cmp_st['t'],*cmp_st['runs']]))
+    # Switching to Bow in compare mode keeps both views synced and paused.
+    p.click('#angles button[data-angle=bow]');p.wait_for_timeout(150)
+    cmp_bow=p.evaluate("({angle:lab.orbit.angle,fitted:lab.views.map(v=>v.fitted),runs:lab.views.map(v=>v.run.t)})")
+    check(f'Compare with Bow updates both panes cleanly ({cmp_bow})',
+          cmp_bow['angle']=='bow' and all(f.startswith('bow|') for f in cmp_bow['fitted'])
+          and all(abs(r-t0)<1e-6 for r in cmp_bow['runs']))
+    # Playing in Side keeps idle drift at 0 (no drifting off broadside).
+    p.click('#angles button[data-angle=side]');p.click('#play');p.wait_for_timeout(450)
+    side_idle=p.evaluate('({idle:lab.orbit.idle,yaw:lab.orbit.yaw,play:lab.state.playing})')
+    check(f'Side stays steady while playing in Cinematic ({side_idle})',side_idle['play'] and side_idle['idle']==0 and abs(side_idle['yaw'])<1e-6)
+    # Uppercase H shortcut hides/restores UI.
+    p.evaluate('document.activeElement?.blur()')
+    p.keyboard.press('H');p.wait_for_timeout(80);plain1=p.evaluate("document.body.classList.contains('plain')")
+    p.keyboard.press('H');p.wait_for_timeout(80);plain2=p.evaluate("document.body.classList.contains('plain')")
+    check(f'H shortcut toggles plain mode ({plain1}, {plain2})',plain1 and not plain2)
+    p.close()
+    # Phone 390x844 portrait + 844x390 landscape
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True)
+    pp=pctx.new_page();note(pp,'cam-phone')
+    pp.goto(url+'?scene=strike&tech=live&with=rigid&t=3.0&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.tap('#more');pp.wait_for_timeout(350)
+    pp.locator('#angles').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    ph=pp.evaluate("""({
+      keysDisp:getComputedStyle(keys).display,
+      minH:Math.min(...[...document.querySelectorAll('#angles button')].map(b=>b.getBoundingClientRect().height)),
+      wide:document.documentElement.scrollWidth-innerWidth,
+      cbTop:closePanel.getBoundingClientRect().top,
+      pnTop:panel.getBoundingClientRect().top
+    })""")
+    rows_p=len({round(c/16) for c in pp.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    check(f'phone 390 angles touch targets >=44px, keys hidden, clean drawer/footer ({ph}, rows={rows_p})',
+          ph['keysDisp']=='none' and ph['minH']>=44 and ph['wide']==0 and ph['cbTop']>=ph['pnTop']-1 and rows_p==2)
+    pt0=pp.evaluate('lab.state.t')
+    for a in ('side','top','bow','quarter'):
+        pp.tap(f'#angles button[data-angle={a}]');pp.wait_for_timeout(150)
+        pst=pp.evaluate("({angle:lab.orbit.angle,fitted:lab.views.map(v=>v.fitted),t:lab.state.t,play:lab.state.playing})")
+        check(f'phone 390 compare paused {a} ({pst["fitted"]})',pst['angle']==a and not pst['play'] and abs(pst['t']-pt0)<1e-6 and all(f.startswith(a+'|') for f in pst['fitted']))
+    pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(300)
+    pp.locator('#angles').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    pl=pp.evaluate("({minH:Math.min(...[...document.querySelectorAll('#angles button')].map(b=>b.getBoundingClientRect().height)),wide:document.documentElement.scrollWidth-innerWidth})")
+    rows_l=len({round(c/16) for c in pp.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    check(f'phone 844x390 landscape angles >=36px, zero overflow, 1 footer row ({pl}, rows={rows_l})',pl['minH']>=36 and pl['wide']==0 and rows_l==1)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -726,5 +823,6 @@ with sync_playwright() as pw:
     if 'idle' in parts:idle(b)
     if 'panel' in parts:panel(b)
     if 'png' in parts:png(b)
+    if 'cam' in parts:cam(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

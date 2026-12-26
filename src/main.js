@@ -83,7 +83,13 @@ class View{
     this.bayOpen=new Float32Array(s.bays);this.run.to(-1);this.spread();
     // A few hundred points of the hulls at the moment it starts, to frame them.
     const x=Float64Array.from(s.rest);place(def,s,1,x);this.points=[];
-    for(let i=0;i<s.N;i+=11)this.points.push(new Vector3(x[i*3],x[i*3+1],x[i*3+2]));
+    let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9,z0=1e9,z1=-1e9;
+    for(let i=0;i<s.N;i+=11){
+      const px=x[i*3],py=x[i*3+1],pz=x[i*3+2];
+      this.points.push(new Vector3(px,py,pz));
+      if(px<x0)x0=px;if(px>x1)x1=px;if(py<y0)y0=py;if(py>y1)y1=py;if(pz<z0)z0=pz;if(pz>z1)z1=pz;
+    }
+    this.centre=new Vector3((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
   }
   reset(){this.effects.clear();this.skin.reset();this.shown=0;this.seen=-9;this.bayOpen.fill(0);}
   to(t,limit){
@@ -151,19 +157,24 @@ class View{
     this.home??=sum;return sum.map((v,c)=>v-this.home[c]);
   }
   // Distance and shift that put every point inside the picture.
-  frame(cam){
-    const c=this.def.camera,[,,w,h]=this.rect,key=w+'x'+h;
+  frame(cam,preset='quarter'){
+    const spec=angleSpec(preset,this.def),[,,w,h]=this.rect,key=preset+'|'+w+'x'+h;
     if(this.fitted===key)return;this.fitted=key;
-    const T=Math.tan(cam.fov*Math.PI/360),A=w/h,back=new Vector3(Math.sin(c.yaw)*Math.cos(c.pitch),Math.sin(c.pitch),Math.cos(c.yaw)*Math.cos(c.pitch));
-    const right=new Vector3(0,1,0).cross(back).normalize(),up=back.clone().cross(right),at=new Vector3(...c.target),p=new Vector3();
-    const W=this.def.hulls.length>1?1.06:.9,H=.72;let d=900;
+    const T=Math.tan(cam.fov*Math.PI/360),A=w/h,back=new Vector3(Math.sin(spec.yaw)*Math.cos(spec.pitch),Math.sin(spec.pitch),Math.cos(spec.yaw)*Math.cos(spec.pitch));
+    const right=new Vector3(0,1,0).cross(back).normalize(),up=back.clone().cross(right);
+    const baseAt=spec.target?new Vector3(...spec.target):this.centre.clone(),at=baseAt.clone(),p=new Vector3();
+    const W=this.def.hulls.length>1?1.06:.9,H=.72;
+    let front=0;
+    if(preset!=='quarter')for(const q of this.points)front=Math.max(front,p.copy(q).sub(baseAt).dot(back));
+    const minD=preset!=='quarter'?front+460:0;
+    let d=Math.max(900,minD);
     for(let n=0;n<14;n++){
       let l=9,r=-9,b=9,t=-9;
       for(const q of this.points){p.copy(q).sub(at);const z=Math.max(50,d-p.dot(back)),X=p.dot(right)/z/T/A,Y=p.dot(up)/z/T;l=Math.min(l,X);r=Math.max(r,X);b=Math.min(b,Y);t=Math.max(t,Y);}
       at.addScaledVector(right,(l+r)/2*T*A*d).addScaledVector(up,(b+t)/2*T*d);
-      d*=1+(Math.max((r-l)/2/W,(t-b)/2/H)-1)*.8;
+      d=Math.max(minD,d*(1+(Math.max((r-l)/2/W,(t-b)/2/H)-1)*.8));
     }
-    this.base={scale:d/c.dist,shift:at.sub(new Vector3(...c.target))};
+    this.base={scale:d/spec.dist,shift:at.sub(baseAt)};
   }
   // How much wider the wreck has become than the hull was.
   spread(){
@@ -392,12 +403,29 @@ function slowed(t){
   return mix(a[1],b[1],smooth(t,a[0],b[0]));
 }
 
-// Look around: drag to turn, pinch or wheel to come closer, right drag to move.
-function controls(){
-  const c=scenarios[state.scene].camera;
-  orbit={yaw:c.yaw,pitch:c.pitch,dist:c.dist,target:new Vector3(...c.target),held:false,push:0,idle:0};
+const angleList=['quarter','side','top','bow'];
+function angleSpec(name,def){
+  if(name==='side')return {yaw:0,pitch:0,dist:def.camera.dist,target:null};
+  if(name==='top')return {yaw:0,pitch:1.48,dist:def.camera.dist,target:null};
+  if(name==='bow')return {yaw:Math.PI/2,pitch:.16,dist:def.camera.dist,target:null};
+  return def.camera;
+}
+function syncAngles(){
+  document.querySelectorAll('#angles button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.angle===orbit?.angle)));
+}
+function clearAngle(){
+  if(orbit?.angle){orbit.angle=null;syncAngles();}
+}
+function setAngle(name='quarter'){
+  const preset=angleList.includes(name)?name:'quarter';
+  const def=scenarios[state.scene],spec=angleSpec(preset,def);
+  const target=spec.target?new Vector3(...spec.target):views[0]?.centre.clone()??new Vector3(...def.camera.target);
+  orbit={yaw:spec.yaw,pitch:spec.pitch,dist:spec.dist,target,held:false,push:0,idle:0,preset,angle:preset};
+  syncAngles();
   wake();
 }
+// Look around: drag to turn, pinch or wheel to come closer, right drag to move.
+function controls(){setAngle('quarter');}
 function closePanel(returnFocus=false){
   if(!document.body.classList.contains('open'))return;
   document.body.classList.remove('open');
@@ -420,11 +448,12 @@ view.addEventListener('pointermove',e=>{
   }else if(p[2]===2||e.shiftKey)pan(dx,dy);
   else{orbit.yaw-=dx*.005;orbit.pitch=clamp(orbit.pitch+dy*.005,-1.5,1.5);}
   p[0]=e.clientX;p[1]=e.clientY;
+  clearAngle();
   wake();
 });
 function pan(dx,dy){const k=orbit.dist/innerHeight*.7;orbit.target.addScaledVector(stage.u.uRight.value,-dx*k).addScaledVector(stage.u.uUp.value,dy*k);}
 view.addEventListener('contextmenu',e=>e.preventDefault());
-view.addEventListener('wheel',e=>{e.preventDefault();orbit.held=true;orbit.dist=clamp(orbit.dist*Math.exp(e.deltaY*.001),130,9000);wake();},{passive:false});
+view.addEventListener('wheel',e=>{e.preventDefault();orbit.held=true;orbit.dist=clamp(orbit.dist*Math.exp(e.deltaY*.001),130,9000);clearAngle();wake();},{passive:false});
 
 // Double click or double tap: hit the hull there instead.
 let tapped=0,tapAt=[0,0];
@@ -454,10 +483,10 @@ function strikeAt(cx,cy){
 function aim(t,dt,v,steady=false){
   const go=v.drift(),raw=orbit.raw;
   const o=orbit,cam=stage.camera;
-  if(!steady&&!o.held&&state.pace==='cinematic'&&state.playing)o.idle+=dt;
+  if(!steady&&!o.held&&o.preset==='quarter'&&state.pace==='cinematic'&&state.playing)o.idle+=dt;
   // The untouched camera drifts round the wreck and comes a little closer.
   const drift=o.idle*.021,close=1-.08*smooth(o.idle,0,16);
-  v.frame(cam);
+  v.frame(cam,o.preset);
   // Both cameras step back together when pieces fly apart.
   const apart=o.held?o.apart??1:o.apart=clamp(Math.max(...views.map(v=>v.spread())),1,1.5);
   const yaw=o.yaw+drift,pitch=o.pitch,d=raw?o.dist:o.dist*close*v.base.scale*apart;
@@ -725,6 +754,7 @@ function wire(){
   $('closePanel').onclick=()=>closePanel(true);
   small.addEventListener('change',()=>{if(!small.matches)closePanel();});
   $('measure').onclick=measure;$('resetHull').onclick=resetHull;$('home').onclick=controls;$('savePng').onclick=savePng;
+  document.querySelectorAll('#angles button').forEach(b=>b.onclick=()=>setAngle(b.dataset.angle));
   addEventListener('keydown',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return;
     if(e.key==='Escape'&&!e.defaultPrevented&&small.matches&&!document.body.classList.contains('plain')&&document.body.classList.contains('open')){
@@ -736,10 +766,11 @@ function wire(){
       return;
     }
     if(e.target.matches('input,select,button'))return;
+    const k=e.key.toLowerCase();
     if(e.key===' '){e.preventDefault();toggle();}
-    if(e.key==='r')restart();
-    if(e.key==='t')jumpFirstTear();
-    if(e.key==='h'){document.body.classList.toggle('plain');layout();}
+    if(k==='r')restart();
+    if(k==='t')jumpFirstTear();
+    if(k==='h'){document.body.classList.toggle('plain');layout();}
   });
   addEventListener('resize',layout);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopLoop();else wake();});
@@ -766,7 +797,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,angle:setAngle,link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();
