@@ -631,8 +631,151 @@ function updateTear(){
   btn.replaceChildren(document.createTextNode((shortTear.matches?'Tear':'First tear')+' '),span);
 }
 const STEP=.1,FINE_STEP=.02;
-let clockDigits=1;
+let clockDigits=1,damageMetric='tears',damageAuto=true,damageKey='';
 const fmtStep=s=>{const v=s*metres()/1200;return (v>=1?v.toFixed(1):v>=.095?+v.toFixed(2):+v.toFixed(3))+' s';};
+function autoDamageMetric(){
+  if(!damageAuto)return damageMetric;
+  if(views.some(v=>v.run.sim))return 'tears';
+  if(views.some(v=>v.tech==='bent'))return 'strain';
+  return 'spread';
+}
+function setDamageMetric(m,manual=true){
+  if(!['tears','strain','spread'].includes(m))return;
+  if(manual)damageAuto=false;
+  damageMetric=m;
+  document.querySelectorAll('#damageMetric button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.metric===damageMetric)));
+  updateDamage(goal??state.t,true);
+}
+function niceMax(v,minTop){
+  if(v<=minTop)return minTop;
+  const target=v*1.06,pow=10**Math.floor(Math.log10(target)),n=target/pow;
+  for(const s of [1,1.5,2,2.5,3,4,5,6,8,10])if(n<=s)return s*pow;
+  return 10*pow;
+}
+const fmtStrain=s=>{const p=s*100;return p<.05?'0%':p<9.95?p.toFixed(1)+'%':Math.round(p)+'%';};
+const fmtAxisY=(v,m)=>m==='tears'?(v>=1000?(v/1000).toFixed(v%1000===0?0:1)+'k':String(Math.round(v))):m==='strain'?Math.round(v)+'%':(v>=10?v.toFixed(0):v.toFixed(1))+'×';
+const fmtAxisX=(t,sc)=>{const s=t*sc,a=Math.abs(s);return (s<-.05?'−':'')+(a>=10?Math.round(a):a<.05?'0':a.toFixed(1))+' s';};
+function updateDamage(t,force=false){
+  if(!views.length)return;
+  const nextM=autoDamageMetric();
+  if(nextM!==damageMetric){
+    damageMetric=nextM;
+    document.querySelectorAll('#damageMetric button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.metric===damageMetric)));
+  }
+  if(!$('damageDetails')?.open||(small.matches&&!document.body.classList.contains('open')))return;
+  const def=scenarios[state.scene],start=def.pace[0][0],end=def.end,span=end-start||1,lenScale=metres()/1200;
+  const ft=firstTear();
+  const pack=views.map(v=>{
+    const vt=goal!==null?v.run.t:t;
+    return {v,vt,cur:v.run.damageAt(vt),series:v.run.damageSeries()};
+  });
+  const key=`${state.scene}|${damageMetric}|${lenScale.toFixed(4)}|${t.toFixed(3)}|${ft??''}|`+pack.map(({v,vt,cur,series})=>{
+    const last=series[series.length-1];
+    return `${v.tech}:${vt.toFixed(3)}:${cur.tears}:${series.length}:${last?last.t.toFixed(3):0}:${last?last.tears:0}`;
+  }).join('|');
+  if(!force&&key===damageKey)return;
+  damageKey=key;
+  // Update live numeric stats table.
+  document.querySelectorAll('#damageStats thead th[data-col]').forEach(th=>th.classList.toggle('on',th.dataset.col===damageMetric));
+  const tb=$('damageStats').tBodies[0];
+  while(tb.rows.length>pack.length)tb.deleteRow(tb.rows.length-1);
+  pack.forEach(({v,cur},i)=>{
+    let tr=tb.rows[i];
+    if(!tr){
+      tr=tb.insertRow();
+      const th=document.createElement('th');th.scope='row';
+      const sw=document.createElement('i');sw.className=i?'sw b':'sw a';
+      th.append(sw,document.createTextNode(''));
+      tr.append(th,document.createElement('td'),document.createElement('td'),document.createElement('td'));
+    }
+    tr.cells[0].lastChild.nodeValue=techniques[v.tech].short;
+    const hasSim=Boolean(v.run.sim);
+    tr.cells[1].textContent=hasSim?cur.tears.toLocaleString('en'):'–';
+    tr.cells[1].className=(damageMetric==='tears'?'on ':'')+(hasSim?'':'na');
+    tr.cells[1].title=hasSim?'':'Pre-cut sections do not tear new plates';
+    tr.cells[2].textContent=fmtStrain(cur.strain);
+    tr.cells[2].className=damageMetric==='strain'?'on':'';
+    tr.cells[3].textContent=cur.spread.toFixed(2)+'×';
+    tr.cells[3].className=damageMetric==='spread'?'on':'';
+  });
+  // Compute Y scale across active views.
+  const pickVal=d=>damageMetric==='tears'?d.tears:damageMetric==='strain'?d.strain*100:d.spread;
+  const baseVal=damageMetric==='spread'?1:0;
+  let minV=baseVal,maxV=baseVal;
+  for(const {cur,series} of pack){
+    const cv=pickVal(cur);if(cv<minV)minV=cv;if(cv>maxV)maxV=cv;
+    for(let i=0;i<series.length;i++){const val=pickVal(series[i]);if(val<minV)minV=val;if(val>maxV)maxV=val;}
+  }
+  let yMin=0,yMax=10;
+  if(damageMetric==='tears'){yMin=0;yMax=niceMax(maxV,10);}
+  else if(damageMetric==='strain'){yMin=0;yMax=niceMax(maxV,20);}
+  else{yMin=minV<.98?Math.max(0,Math.floor(minV*5)/5):.8;yMax=Math.max(1.2,niceMax(maxV,1.5));}
+  const X0=34,W=216,Y0=7,Y1=77,H=70;
+  const tx=time=>X0+clamp((time-start)/span,0,1)*W;
+  const ty=val=>Y1-clamp((val-yMin)/(yMax-yMin||1),0,1)*H;
+  const f1=n=>n.toFixed(1),showSvg=(el,on)=>el.toggleAttribute('hidden',!on);
+  $('dmgYMax').textContent=fmtAxisY(yMax,damageMetric);
+  $('dmgYMid').textContent=fmtAxisY((yMin+yMax)/2,damageMetric);
+  $('dmgYMin').textContent=fmtAxisY(yMin,damageMetric);
+  $('dmgX0').textContent=fmtAxisX(start,lenScale);
+  $('dmgX1').textContent=fmtAxisX((start+end)/2,lenScale);
+  $('dmgX2').textContent=fmtAxisX(end,lenScale);
+  // Reference lines: 1.0x spread baseline, t=0 impact, first tear.
+  const refEl=$('dmgRef');
+  if(damageMetric==='spread'){const ry=f1(ty(1));refEl.setAttribute('y1',ry);refEl.setAttribute('y2',ry);showSvg(refEl,true);}
+  else showSvg(refEl,false);
+  const zeroEl=$('dmgZero');
+  if(start<0){const zx=f1(tx(0));zeroEl.setAttribute('x1',zx);zeroEl.setAttribute('x2',zx);showSvg(zeroEl,true);}
+  else showSvg(zeroEl,false);
+  const tearEl=$('dmgTear'),tipEl=$('dmgTearTip');
+  if(ft!==null){
+    const fx=tx(ft),fxs=f1(fx);
+    tearEl.setAttribute('x1',fxs);tearEl.setAttribute('x2',fxs);showSvg(tearEl,true);
+    tipEl.setAttribute('points',`${f1(fx)},7 ${f1(fx+3)},10 ${f1(fx)},13 ${f1(fx-3)},10`);showSvg(tipEl,true);
+  }else{showSvg(tearEl,false);showSvg(tipEl,false);}
+  // Build SVG path for each view.
+  const makePath=({v,vt,series})=>{
+    const pts=[[start,baseVal]];
+    const last=series[series.length-1];
+    const endT=series.length>1?last.t:Math.max(start,Math.min(0,vt));
+    if(start<0&&endT>=0)pts.push([0,baseVal]);
+    else if(endT<0)pts.push([endT,baseVal]);
+    if(series.length>1){
+      const stride=Math.max(1,Math.ceil(series.length/96));
+      for(let i=0;i<series.length;i+=stride){
+        const p=series[i];
+        if(i===0&&p.t===0&&pts[pts.length-1][0]===0)continue;
+        pts.push([p.t,pickVal(p)]);
+      }
+      if(pts[pts.length-1][0]<last.t)pts.push([last.t,pickVal(last)]);
+    }
+    let d='',lx=X0,ly=Y1;
+    for(let i=0;i<pts.length;i++){
+      lx=tx(pts[i][0]);ly=ty(pts[i][1]);
+      d+=(i?'L':'M')+f1(lx)+','+f1(ly);
+    }
+    return {d,lx,ly,flat:damageMetric==='tears'&&!v.run.sim};
+  };
+  const A=makePath(pack[0]),lineA=$('dmgLineA'),areaA=$('dmgAreaA'),dotA=$('dmgDotA');
+  lineA.setAttribute('d',A.d);lineA.classList.toggle('flat',A.flat);
+  if(damageMetric==='spread'||A.flat){showSvg(areaA,false);}
+  else{areaA.setAttribute('d',`${A.d}L${f1(A.lx)},${Y1}L${X0},${Y1}Z`);showSvg(areaA,true);}
+  dotA.setAttribute('cx',f1(tx(pack[0].vt)));dotA.setAttribute('cy',f1(ty(pickVal(pack[0].cur))));
+  const lineB=$('dmgLineB'),dotB=$('dmgDotB');
+  if(pack.length>1){
+    const B=makePath(pack[1]);
+    lineB.setAttribute('d',B.d);lineB.classList.toggle('flat',B.flat);showSvg(lineB,true);
+    dotB.setAttribute('cx',f1(tx(pack[1].vt)));dotB.setAttribute('cy',f1(ty(pickVal(pack[1].cur))));showSvg(dotB,true);
+  }else{showSvg(lineB,false);showSvg(dotB,false);}
+  // Playhead line and accessible slider readout.
+  const hx=tx(t),hxs=f1(hx);
+  $('dmgHead').setAttribute('x1',hxs);$('dmgHead').setAttribute('x2',hxs);
+  $('dmgHeadTip').setAttribute('points',`${f1(hx-3)},3 ${f1(hx+3)},3 ${hxs},7`);
+  const chart=$('damageChart'),u=Math.round(clamp((t-start)/span,0,1)*1000);
+  chart.setAttribute('aria-valuenow',String(u));
+  const summary=pack.map(({v,cur})=>`${techniques[v.tech].short} ${damageMetric==='tears'?(v.run.sim?cur.tears+' tears':'no plate tears'):damageMetric==='strain'?fmtStrain(cur.strain)+' peak strain':cur.spread.toFixed(2)+'x spread'}`).join(', ');
+  chart.setAttribute('aria-valuetext',`${$('clock').textContent}, ${summary}`);
+}
 function stepTime(delta,fine=false,immediate=true){
   const def=scenarios[state.scene],start=def.pace[0][0],end=def.end;
   const base=goal??state.t,next=clamp(Math.round((base+delta)*1000)/1000,start,end);
@@ -665,6 +808,7 @@ function readout(t){
   if(atStart)$('stepBack').setAttribute('aria-disabled','true');else $('stepBack').removeAttribute('aria-disabled');
   if(atEnd)$('stepFwd').setAttribute('aria-disabled','true');else $('stepFwd').removeAttribute('aria-disabled');
   updateTear();
+  updateDamage(at);
   syncSave();
 }
 function draw(dt){
@@ -719,7 +863,7 @@ function draw(dt){
     tally(v.tech,{solve:v.run.cost,skin:v.skinCost,draw:performance.now()-a});
   }
   stage.poll((tech,ms)=>tally(tech,{gpu:ms}));
-  if(landed)meter();
+  if(landed){if(!state.playing)shake=0;meter();}
   if(state.playing&&t>=def.end-.001){state.playing=false;meter();sync(false);}
   if(!state.playing&&goal===null&&(state.pace!=='cinematic'||reducedMotion.matches))shake=0;
   readout(t);
@@ -797,13 +941,82 @@ function wire(){
     b.onclick=()=>{if(state.compare&&k===state.other)state.other=state.tech;state.tech=k;restart();};$('techniques').append(b);
     $('other').add(new Option(t.name,k));
   }
-  for(const g of ['techniques','pace','compareMode'])$(g).addEventListener('keydown',e=>{
+  for(const g of ['techniques','pace','compareMode','damageMetric'])$(g).addEventListener('keydown',e=>{
     const d={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];if(!d)return;
     e.preventDefault();const l=[...$(g).querySelectorAll('button')],b=l[(l.indexOf(document.activeElement)+d+l.length)%l.length];b.focus();b.click();
   });
   $('compare').onchange=e=>{state.compare=e.target.checked;if(state.other===state.tech)state.other=state.tech==='rigid'?'live':'rigid';retake();};
   $('other').onchange=e=>{state.other=e.target.value;if(state.other===state.tech)state.tech=Object.keys(techniques).find(k=>k!==state.other);state.compare=true;retake();};
   document.querySelectorAll('#compareMode button').forEach(b=>b.onclick=()=>setCompareMode(b.dataset.mode));
+  document.querySelectorAll('#damageMetric button').forEach(b=>b.onclick=()=>setDamageMetric(b.dataset.metric,true));
+  $('damageDetails').addEventListener('toggle',()=>{
+    if($('damageDetails').open)updateDamage(goal??state.t,true);
+    if(small.matches&&document.body.classList.contains('open'))layout();
+  });
+  {
+    const chart=$('damageChart');let dragId=null,dragging=false,downAt=[0,0];
+    const scrubChart=(clientX,immediate=false)=>{
+      const r=chart.getBoundingClientRect();if(r.width<=0)return;
+      const svgX=(clientX-r.left)/r.width*256;
+      const u=clamp((svgX-34)/216,0,1);
+      const d=scenarios[state.scene],start=d.pace[0][0];
+      clockDigits=1;state.playing=false;kept=false;
+      for(const v of views)v.joins=false;
+      goal=start+u*(d.end-start);
+      $('time').value=Math.round(u*1000);
+      sync();
+      if(immediate)pushUrl(true);
+    };
+    chart.addEventListener('pointerdown',e=>{
+      if(e.pointerType==='mouse'){
+        if(e.button!==0)return;
+        chart.setPointerCapture(e.pointerId);
+        dragId=e.pointerId;dragging=true;scrubbing=true;
+        scrubChart(e.clientX,false);
+      }else{
+        dragId=e.pointerId;dragging=false;downAt=[e.clientX,e.clientY];
+      }
+    });
+    chart.addEventListener('pointermove',e=>{
+      if(e.pointerId!==dragId)return;
+      if(!dragging){
+        const dx=e.clientX-downAt[0],dy=e.clientY-downAt[1];
+        if(Math.abs(dy)>8&&Math.abs(dy)>=Math.abs(dx)){dragId=null;return;}
+        if(Math.abs(dx)>8&&Math.abs(dx)>Math.abs(dy)){
+          dragging=true;scrubbing=true;
+          try{chart.setPointerCapture(e.pointerId);}catch{}
+          scrubChart(e.clientX,false);
+        }
+        return;
+      }
+      scrubChart(e.clientX,false);
+    });
+    chart.addEventListener('pointerup',e=>{
+      if(e.pointerId!==dragId)return;
+      const wasDrag=dragging;
+      dragId=null;dragging=false;
+      if(wasDrag){endScrub();pushUrl(true);}
+      else if(Math.hypot(e.clientX-downAt[0],e.clientY-downAt[1])<=10)scrubChart(e.clientX,true);
+    });
+    chart.addEventListener('pointercancel',e=>{
+      if(e.pointerId!==dragId)return;
+      const wasDrag=dragging;
+      dragId=null;dragging=false;
+      if(wasDrag){endScrub();pushUrl(true);}
+    });
+    chart.addEventListener('keydown',e=>{
+      if(e.ctrlKey||e.metaKey||e.altKey)return;
+      const d=scenarios[state.scene],start=d.pace[0][0];
+      if(e.key==='ArrowLeft'||e.key==='ArrowRight'||e.key==='ArrowUp'||e.key==='ArrowDown'){
+        const dir=e.key==='ArrowRight'||e.key==='ArrowUp'?1:-1;
+        e.preventDefault();stepTime(dir*(e.shiftKey?FINE_STEP:STEP),e.shiftKey,!e.repeat);
+      }else if(e.key==='PageDown'||e.key==='PageUp'){
+        e.preventDefault();stepTime(e.key==='PageUp'?1:-1,false,!e.repeat);
+      }else if(e.key==='Home'||e.key==='End'){
+        e.preventDefault();stepTime((e.key==='Home'?start:d.end)-(goal??state.t),false,true);
+      }
+    });
+  }
   {
     const c=$('curtain');let dragId=null,downAt=[0,0],dragOff=0,moved=false,lastTap=0;
     const atClient=x=>{
@@ -872,10 +1085,10 @@ function wire(){
   $('time').oninput=e=>{const d=scenarios[state.scene];clockDigits=1;state.playing=false;kept=false;goal=d.pace[0][0]+e.target.value/1000*(d.end-d.pace[0][0]);sync();};
   $('more').onclick=()=>{
     if(document.body.classList.contains('open'))closePanel(true);
-    else{document.body.classList.add('open');$('more').setAttribute('aria-expanded','true');layout();}
+    else{document.body.classList.add('open');$('more').setAttribute('aria-expanded','true');layout();updateDamage(goal??state.t,true);}
   };
   $('closePanel').onclick=()=>closePanel(true);
-  small.addEventListener('change',()=>{if(!small.matches)closePanel();});
+  small.addEventListener('change',()=>{if(!small.matches){closePanel();updateDamage(goal??state.t,true);}});
   $('measure').onclick=measure;$('resetHull').onclick=resetHull;$('home').onclick=controls;$('savePng').onclick=savePng;
   document.querySelectorAll('#angles button').forEach(b=>b.onclick=()=>setAngle(b.dataset.angle));
   addEventListener('keydown',e=>{
@@ -920,7 +1133,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,damageMetric:setDamageMetric,link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();

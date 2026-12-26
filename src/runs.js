@@ -1,6 +1,7 @@
 import {Sim,step} from './sim.js';
 import {place} from './scenarios.js';
 import {random,smooth} from './util.js';
+import {spreadRef,measureDamage,sampleSeries} from './damage.js';
 
 // The solver, with a tape running beside it so time can go backwards.
 export class LiveRun{
@@ -10,14 +11,36 @@ export class LiveRun{
     place(def,s,params.energy,sim.x,sim.v);sim.p.set(sim.x);
     this.gas=def.build(sim,params);
     this.p=this.gas?Float32Array.from(this.gas.p):null;
+    this.damageRef=spreadRef(s,sim.x);this.history=[];this._headTick=-1;this._headSample=null;
     this.tape=[];this.ticks=0;this.x=new Float64Array(sim.cap*3);this.q=sim.q;this.N=sim.N;this.origin=sim.origin;this.heat=new Float32Array(sim.cap);
     this.note();
   }
   note(){
-    const {sim,tape,gas}=this,last=tape.at(-1);
-    tape.push({t:this.ticks*step,N:sim.N,x:Float32Array.from(sim.x.subarray(0,sim.N*3)),heat:Uint8Array.from(sim.heat.subarray(0,sim.N),h=>h*255),
+    const {sim,tape,gas}=this,last=tape.at(-1),t=this.ticks*step;
+    tape.push({t,N:sim.N,x:Float32Array.from(sim.x.subarray(0,sim.N*3)),heat:Uint8Array.from(sim.heat.subarray(0,sim.N),h=>h*255),
       p:gas?Float32Array.from(gas.p):null,
       tears:sim.tears,q:last&&last.tears===sim.tears?last.q:sim.s.N*3<65536?Uint16Array.from(sim.q):Int32Array.from(sim.q)});
+    const d=this.ticks?measureDamage(this.s,sim.x,sim.q,this.damageRef,sim.tears):{tears:0,strain:0,meanStrain:0,spread:1};
+    this.history.push({t,...d});
+  }
+  headDamage(){
+    if(!this.history.length)return {t:0,tears:0,strain:0,meanStrain:0,spread:1};
+    if(this.ticks%this.every===0)return this.history[this.history.length-1];
+    if(this._headTick!==this.ticks){
+      this._headTick=this.ticks;
+      this._headSample={t:this.ticks*step,...measureDamage(this.s,this.sim.x,this.sim.q,this.damageRef,this.sim.tears)};
+    }
+    return this._headSample;
+  }
+  damageSeries(){
+    if(!this.history.length||this.ticks%this.every===0)return this.history;
+    return [...this.history,this.headDamage()];
+  }
+  damageAt(t){
+    if(t<=0)return {t,tears:0,strain:0,meanStrain:0,spread:1};
+    const head=this.ticks*step,tears=this.tearsAt(t);
+    if(t>=head-1e-6)return {...this.headDamage(),t,tears};
+    return sampleSeries(this.damageSeries(),t,tears);
   }
   run(n){
     const {sim}=this;

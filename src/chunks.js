@@ -1,6 +1,7 @@
 import {Quaternion,Vector3} from 'three';
 import {random,smooth,clamp} from './util.js';
 import {place} from './scenarios.js';
+import {spreadRef,measureDamage,sampleSeries} from './damage.js';
 
 // The cheap end. A hull is cut beforehand into a dozen sections and each gets
 // one rigid transform (matching Armada's December 2026 formula). "Bent" adds what a vertex shader
@@ -77,6 +78,7 @@ export class ChunkRun{
       g.pos=V();g.rot=new Quaternion();
     }
     this.power=1;
+    this.history=[{t:0,tears:0,strain:0,meanStrain:0,spread:1}];this.maxSampled=0;this.damageRef=null;this._tip=null;this._cur=null;
     if(def.hulls.length>1)this.collide();
   }
   // Precomputed like Armada's wreck collisions: boxes of points that bounce.
@@ -139,9 +141,7 @@ export class ChunkRun{
       }
     }
   }
-  to(t){
-    this.t=t;const at=Math.max(0,t);
-    const T0=performance.now();
+  evalPose(at){
     this.move(at);
     const {s,x,parts,home,origin,N,bent,edge,other,heat}=this,rest=s.rest,src=this.def.source;
     const M=parts.map(g=>{const {x:a,y:b,z:c,w}=g.rot;return [1-2*(b*b+c*c),2*(a*b-c*w),2*(a*c+b*w),2*(a*b+c*w),1-2*(a*a+c*c),2*(b*c-a*w),2*(a*c-b*w),2*(b*c+a*w),1-2*(a*a+b*b),g.pos.x,g.pos.y,g.pos.z];});
@@ -163,7 +163,48 @@ export class ChunkRun{
       }
       x[j]=px;x[j+1]=py;x[j+2]=pz;
     }
+  }
+  to(t){
+    this.t=t;const at=Math.max(0,t);
+    const T0=performance.now();
+    this.evalPose(at);
     this.cost=performance.now()-T0;
+    this.recordDamage(at);
+  }
+  recordDamage(at){
+    if(!this.damageRef){
+      if(at<=0){this.damageRef=spreadRef(this.s,this.x);this._cur={t:0,tears:0,strain:0,meanStrain:0,spread:1};return;}
+      this.evalPose(0);this.damageRef=spreadRef(this.s,this.x);this.evalPose(at);
+    }
+    if(at<=0){this._cur={t:0,tears:0,strain:0,meanStrain:0,spread:1};return;}
+    const stepT=.15;
+    if(at>this.maxSampled&&at-this.maxSampled>.35){
+      let tau=this.maxSampled;
+      while(true){
+        const near=tau<3||(this.contact!=null&&Math.abs(tau-this.contact)<2);
+        const h=near?(this.bent?.2:.15):(this.bent?.45:.35);
+        tau+=h;
+        if(tau>=at-.05)break;
+        this.evalPose(tau);
+        this.history.push({t:tau,...measureDamage(this.s,this.x,this.q,this.damageRef,0,!this.bent)});
+      }
+      this.evalPose(at);
+    }
+    const d={t:at,...measureDamage(this.s,this.x,this.q,this.damageRef,0,!this.bent)};
+    this._cur=d;
+    if(at>this.maxSampled){
+      if(at>=this.maxSampled+stepT||at>=this.end-1e-3||this.history.length===1){
+        this.history.push(d);this.maxSampled=at;this._tip=null;
+      }else this._tip=d;
+    }
+  }
+  damageSeries(){
+    return this._tip&&this._tip.t>this.maxSampled?[...this.history,this._tip]:this.history;
+  }
+  damageAt(t){
+    if(t<=0)return {t,tears:0,strain:0,meanStrain:0,spread:1};
+    if(this._cur&&Math.abs(t-this._cur.t)<1e-6)return this._cur;
+    return sampleSeries(this.damageSeries(),t,0);
   }
   shape(rest,o,g,t,edge,X,Y,Z,src){
     const wx=rest[o]-src[0],wy=rest[o+1]-src[1],wz=rest[o+2]-src[2],d=Math.hypot(wx,wy,wz);

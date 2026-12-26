@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe|damage ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe','damage']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -1133,6 +1133,168 @@ def wipe(b):
     check(f'phone 844x390 landscape Curtain clean ({land_lay}, btn_h={lm_h:.0f}, rows={rows_fn(pp)})',
           lm_h>=36 and land_lay['aClear'] and land_lay['bClear'] and land_lay['noOverlap'] and land_lay['wide']==0 and rows_fn(pp)==1)
     pctx.close()
+def damage(b):
+    """Damage over time chart: single & A/B curves, metric tabs, click/drag/keyboard scrub, idle 0-render, and mobile layouts."""
+    rows_fn=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    hook="""()=>{if(window._dmgHooked)return;window._dmgHooked=true;window._dc={render:0};
+      const R=lab.stage.render.bind(lab.stage);lab.stage.render=(...a)=>{window._dc.render++;return R(...a);};}"""
+    quiet=lambda page,ms=650:page.evaluate(f"()=>new Promise(done=>{{window._dc.render=0;setTimeout(()=>done(window._dc.render),{ms});}})")
+    # Desktop 1440x900: single view, metric tabs (zero WebGL wake), A/B compare, click/drag/keyboard scrub, length scale, collapse.
+    p=b.new_page(viewport={'width':1440,'height':900});note(p,'damage-desk')
+    p.goto(url+'?scene=reactor&t=2.5&detail=low');p.wait_for_function('window.lab');settle(p)
+    p.wait_for_timeout(1000);p.evaluate(hook)
+    st0=p.evaluate("""(()=>{
+      const rows=[...damageStats.tBodies[0].rows].map(r=>[...r.cells].map(c=>c.textContent.trim()));
+      const vis=el=>!el.hasAttribute('hidden')&&getComputedStyle(el).display!=='none';
+      return {
+        open:damageDetails.open,
+        rows,
+        tears:lab.views[0].run.tears,
+        dA:dmgLineA.getAttribute('d'),
+        bVis:vis(dmgLineB),
+        tearVis:vis(dmgTear),
+        refVis:vis(dmgRef),
+        headX:parseFloat(dmgHead.getAttribute('x1')),
+        wide:document.documentElement.scrollWidth-innerWidth
+      };
+    })()""")
+    check(f'desktop single view shows open chart, Live stats, tears path and first-tear mark ({st0["rows"]})',
+          st0['open'] and len(st0['rows'])==1 and st0['rows'][0][0]=='Live'
+          and st0['rows'][0][1]==f'{st0["tears"]:,}' and st0['rows'][0][2].endswith('%') and st0['rows'][0][3].endswith('×')
+          and 'L' in st0['dA'] and not st0['bVis'] and st0['tearVis'] and not st0['refVis'] and st0['headX']>40 and st0['wide']==0)
+    p.screenshot(path='shots/damage-desk-single.png')
+    # Switching metric tabs updates chart without waking WebGL renders.
+    p.evaluate('window._dc.render=0')
+    p.click('#damageMetric button[data-metric=strain]');p.wait_for_timeout(80)
+    d_strain=p.evaluate('({d:dmgLineA.getAttribute("d"),refVis:!dmgRef.hasAttribute("hidden")&&getComputedStyle(dmgRef).display!=="none",chk:document.querySelector("#damageMetric button[data-metric=strain]").getAttribute("aria-checked"),r:window._dc.render})')
+    p.click('#damageMetric button[data-metric=spread]');p.wait_for_timeout(80)
+    d_spread=p.evaluate('({d:dmgLineA.getAttribute("d"),refVis:!dmgRef.hasAttribute("hidden")&&getComputedStyle(dmgRef).display!=="none",areaVis:!dmgAreaA.hasAttribute("hidden")&&getComputedStyle(dmgAreaA).display!=="none",chk:document.querySelector("#damageMetric button[data-metric=spread]").getAttribute("aria-checked"),r:window._dc.render})')
+    p.click('#damageMetric button[data-metric=tears]');p.wait_for_timeout(80)
+    check(f'metric tabs switch cleanly with 0 idle WebGL renders ({d_strain["r"]}, {d_spread["r"]})',
+          d_strain['chk']=='true' and not d_strain['refVis'] and d_strain['r']==0
+          and d_spread['chk']=='true' and d_spread['refVis'] and not d_spread['areaVis'] and d_spread['r']==0
+          and d_strain['d']!=d_spread['d'])
+    # Compare with Bent: A/B curves (orange + cyan) and 2-row live stats.
+    p.check('#compare');p.select_option('#other','bent');settle(p)
+    p.click('#damageMetric button[data-metric=strain]');p.wait_for_timeout(120)
+    ab_strain=p.evaluate("""(()=>{
+      const rows=[...damageStats.tBodies[0].rows].map(r=>[...r.cells].map(c=>c.textContent.trim()));
+      const vis=el=>!el.hasAttribute('hidden')&&getComputedStyle(el).display!=='none';
+      return {rows,dA:dmgLineA.getAttribute('d'),dB:dmgLineB.getAttribute('d'),bVis:vis(dmgLineB),dotBVis:vis(dmgDotB),cA:getComputedStyle(dmgLineA).stroke,cB:getComputedStyle(dmgLineB).stroke};
+    })()""")
+    check(f'compare Live vs Bent renders both curves and 2 stat rows ({ab_strain["rows"]})',
+          len(ab_strain['rows'])==2 and ab_strain['rows'][0][0]=='Live' and ab_strain['rows'][1][0]=='Bent' and ab_strain['rows'][1][1]=='–'
+          and ab_strain['bVis'] and ab_strain['dotBVis'] and 'L' in ab_strain['dA'] and 'L' in ab_strain['dB']
+          and ab_strain['dA']!=ab_strain['dB'] and ab_strain['cA']!=ab_strain['cB'])
+    p.screenshot(path='shots/damage-desk-ab-strain.png')
+    # Compare with Rigid on Spread: Rigid diverges dramatically from Live.
+    p.select_option('#other','rigid');settle(p)
+    p.click('#damageMetric button[data-metric=spread]');p.wait_for_timeout(120)
+    ab_spread=p.evaluate("({rows:[...damageStats.tBodies[0].rows].map(r=>[...r.cells].map(c=>c.textContent.trim())),dA:dmgLineA.getAttribute('d'),dB:dmgLineB.getAttribute('d')})")
+    check(f'compare Live vs Rigid on Spread separates curves ({ab_spread["rows"]})',
+          ab_spread['rows'][1][0]=='Rigid' and float(ab_spread['rows'][1][3].rstrip('×'))>2.0 and ab_spread['dA']!=ab_spread['dB'])
+    p.screenshot(path='shots/damage-desk-ab-spread.png')
+    # Click & drag chart to scrub time forward and backward, syncing ?t= and settling back to 0 renders.
+    p.wait_for_timeout(900);check('paused compare chart rests at 0 renders',quiet(p)==0)
+    p.locator('#damageChart').scroll_into_view_if_needed();p.wait_for_timeout(80)
+    box=p.locator('#damageChart').bounding_box()
+    px_at=lambda frac:box['x']+box['width']*(34+216*frac)/256
+    py_mid=box['y']+box['height']*0.45
+    p.evaluate('window._dc.render=0')
+    p.mouse.click(px_at(0.55),py_mid)
+    # While Live is solving forward toward goal, dotA must stay attached to the curve tip, not float at goal.
+    p.wait_for_timeout(40)
+    mid=p.evaluate("""(()=>{
+      const d=dmgLineA.getAttribute('d')||'',m=d.match(/([0-9.]+),[0-9.]+$/);
+      return {goal:lab.goal,dotX:parseFloat(dmgDotA.getAttribute('cx')),tipX:m?parseFloat(m[1]):0,headX:parseFloat(dmgHead.getAttribute('x1'))};
+    })()""")
+    settle(p)
+    sc1=p.evaluate('({t:lab.state.t,runs:lab.views.map(v=>v.run.t),play:lab.state.playing,qs:location.search,r:window._dc.render,headX:parseFloat(dmgHead.getAttribute("x1"))})')
+    check(f'click on chart scrubs both views forward, keeps dot on curve while solving, wakes render, syncs ?t= ({sc1}, mid={mid})',
+          abs(mid['dotX']-mid['tipX'])<=2.0 and not sc1['play'] and 6.5<=sc1['t']<=8.5 and abs(sc1['runs'][0]-sc1['runs'][1])<1e-6 and 't=' in sc1['qs'] and sc1['r']>0 and sc1['headX']>140)
+    p.wait_for_timeout(900);check('chart click settles back to 0 renders',quiet(p)==0)
+    # Drag backward on chart: rewinds time while keeping solved history intact.
+    p.mouse.move(px_at(0.55),py_mid);p.mouse.down();p.mouse.move(px_at(0.22),py_mid,steps=8);p.mouse.up();settle(p)
+    sc2=p.evaluate('({t:lab.state.t,histEnd:lab.views[0].run.damageSeries().at(-1).t,qs:location.search})')
+    check(f'drag backward rewinds while preserving solved curve ({sc2})',
+          1.2<=sc2['t']<=3.2 and sc2['histEnd']>sc2['t']+2.5 and 't=' in sc2['qs'])
+    # Keyboard ArrowRight on focused chart steps +0.1 s.
+    t_before=sc2['t']
+    p.focus('#damageChart');p.keyboard.press('ArrowRight');settle(p)
+    t_after=p.evaluate('lab.state.t')
+    check(f'chart ArrowRight steps +0.1 s ({t_before:.3f} -> {t_after:.3f})',abs(t_after-round(t_before+0.1,3))<1e-6)
+    # Length slider scales X-axis labels; collapse/reopen <details> keeps zero overflow.
+    x2_base=p.text_content('#dmgX2')
+    slide(p,'size',80);p.wait_for_timeout(100)
+    x2_big=p.text_content('#dmgX2')
+    check(f'hull length scales chart X-axis ({x2_base} -> {x2_big})',x2_base!=x2_big)
+    slide(p,'size',50);p.wait_for_timeout(80)
+    p.click('#damageDetails summary');p.wait_for_timeout(80)
+    collapsed=p.evaluate('!damageDetails.open')
+    p.click('#damageDetails summary');p.wait_for_timeout(80)
+    check('details collapses and reopens cleanly',collapsed and p.evaluate('damageDetails.open&&document.documentElement.scrollWidth-innerWidth===0'))
+    # Uncheck Compare with -> returns to single curve and 1 row.
+    p.uncheck('#compare');settle(p)
+    check('unchecking Compare hides curve B and row B',p.evaluate('dmgLineB.hasAttribute("hidden")&&dmgDotB.hasAttribute("hidden")&&damageStats.tBodies[0].rows.length===1'))
+    # Playing live advances playhead smoothly.
+    hx0=p.evaluate('parseFloat(dmgHead.getAttribute("x1"))')
+    p.click('#play');p.wait_for_timeout(700)
+    hx1=p.evaluate('parseFloat(dmgHead.getAttribute("x1"))')
+    check(f'playing advances chart playhead ({hx0:.1f} -> {hx1:.1f})',hx1>hx0+1)
+    p.close()
+    # Auto-metric on Rigid-only (spread) and Bent-only (strain).
+    pr=b.new_page(viewport={'width':1440,'height':900});note(pr,'damage-auto')
+    pr.goto(url+'?scene=reactor&tech=rigid&t=2.0&detail=low');pr.wait_for_function('window.lab');settle(pr)
+    rigid_auto=pr.evaluate('document.querySelector("#damageMetric button[aria-checked=true]")?.dataset.metric')
+    pr.goto(url+'?scene=reactor&tech=bent&t=2.0&detail=low');pr.wait_for_function('window.lab');settle(pr)
+    bent_auto=pr.evaluate('document.querySelector("#damageMetric button[aria-checked=true]")?.dataset.metric')
+    check(f'auto-metric picks spread for Rigid ({rigid_auto}) and strain for Bent ({bent_auto})',rigid_auto=='spread' and bent_auto=='strain')
+    pr.close()
+    # Phone portrait 390x844, 360x740, and landscape 844x390.
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True)
+    pp=pctx.new_page();note(pp,'damage-phone')
+    pp.goto(url+'?scene=reactor&tech=live&with=bent&t=2.5&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.tap('#more');pp.wait_for_timeout(350)
+    pp.locator('#damageSection').scroll_into_view_if_needed();pp.wait_for_timeout(150)
+    pp.click('#damageMetric button[data-metric=strain]');pp.wait_for_timeout(120)
+    mob=pp.evaluate("""(()=>{
+      const btns=[...document.querySelectorAll('#damageMetric button')].map(b=>b.getBoundingClientRect().height);
+      const sum=damageDetails.querySelector('summary').getBoundingClientRect().height;
+      const ch=damageChart.getBoundingClientRect(),pn=panel.getBoundingClientRect();
+      return {minBtn:Math.min(...btns),sum,fits:ch.left>=pn.left-1&&ch.right<=pn.right+1&&ch.width>200,wide:document.documentElement.scrollWidth-innerWidth};
+    })()""")
+    check(f'phone 390 damage chart fits sheet with >=44px targets and zero overflow ({mob})',
+          mob['minBtn']>=44 and mob['sum']>=44 and mob['fits'] and mob['wide']==0 and rows_fn(pp)==2)
+    pp.screenshot(path='shots/damage-phone-portrait.png')
+    # Vertical touch swipe on chart must not hijack scroll into a scrub; clean touch tap scrubs.
+    mbox=pp.locator('#damageChart').bounding_box()
+    t_before_swipe=pp.evaluate('lab.state.t')
+    pp.evaluate("""([x,y])=>{
+      const c=document.getElementById('damageChart');
+      c.dispatchEvent(new PointerEvent('pointerdown',{pointerId:7,pointerType:'touch',clientX:x,clientY:y,bubbles:true}));
+      c.dispatchEvent(new PointerEvent('pointermove',{pointerId:7,pointerType:'touch',clientX:x+2,clientY:y-48,bubbles:true}));
+      c.dispatchEvent(new PointerEvent('pointerup',{pointerId:7,pointerType:'touch',clientX:x+2,clientY:y-48,bubbles:true}));
+    }""",[mbox['x']+mbox['width']*0.75,mbox['y']+mbox['height']*0.5])
+    pp.wait_for_timeout(120)
+    t_after_swipe=pp.evaluate('lab.state.t')
+    check(f'phone 390 vertical touch swipe on chart preserves time ({t_before_swipe:.2f} -> {t_after_swipe:.2f})',abs(t_after_swipe-t_before_swipe)<1e-6 and pp.evaluate('getComputedStyle(damageChart).touchAction')=='pan-y')
+    pp.touchscreen.tap(mbox['x']+mbox['width']*(34+216*0.45)/256,mbox['y']+mbox['height']*0.45);settle(pp)
+    mt=pp.evaluate('lab.state.t')
+    check(f'phone 390 chart touch tap scrubs time to {mt:.2f} s',4.5<=mt<=7.5 and 't=' in pp.evaluate('location.search'))
+    # Compact 360x740 stays clean.
+    pp.set_viewport_size({'width':360,'height':740});pp.wait_for_timeout(200)
+    check('phone 360 damage section zero overflow & 2 footer rows',pp.evaluate(wide)==0 and rows_fn(pp)==2)
+    # Landscape 844x390.
+    pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(250)
+    pp.locator('#damageSection').scroll_into_view_if_needed();pp.wait_for_timeout(150)
+    lmob=pp.evaluate("""(()=>{
+      const btns=[...document.querySelectorAll('#damageMetric button')].map(b=>b.getBoundingClientRect().height);
+      const ch=damageChart.getBoundingClientRect(),pn=panel.getBoundingClientRect();
+      return {minBtn:Math.min(...btns),fits:ch.left>=pn.left-1&&ch.right<=pn.right+1,wide:document.documentElement.scrollWidth-innerWidth};
+    })()""")
+    pp.screenshot(path='shots/damage-phone-landscape.png')
+    check(f'landscape 844x390 damage chart fits cleanly ({lmob})',lmob['minBtn']>=36 and lmob['fits'] and lmob['wide']==0 and rows_fn(pp)==1)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -1185,5 +1347,6 @@ with sync_playwright() as pw:
     if 'cam' in parts:cam(b)
     if 'plates' in parts:plates(b)
     if 'wipe' in parts:wipe(b)
+    if 'damage' in parts:damage(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

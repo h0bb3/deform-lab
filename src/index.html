@@ -35,6 +35,35 @@
     <p id="fine"></p>
     <button id="measure" type="button">Measure all four</button>
   </section>
+  <section id="damageSection">
+    <details id="damageDetails" open>
+      <summary>Damage over time</summary>
+      <div id="damageMetric" role="radiogroup" aria-label="Damage metric"><button type="button" role="radio" data-metric="tears" aria-checked="true">Tears</button><button type="button" role="radio" data-metric="strain" aria-checked="false" title="Peak plate strain (stretch or compression)">Strain</button><button type="button" role="radio" data-metric="spread" aria-checked="false" title="Wreck spread relative to intact hull">Spread</button></div>
+      <table id="damageStats" aria-label="Current damage"><thead><tr><th scope="col">View</th><th scope="col" data-col="tears">Tears</th><th scope="col" data-col="strain" title="Peak plate strain (stretch or compression)">Strain</th><th scope="col" data-col="spread" title="Wreck spread relative to intact hull">Spread</th></tr></thead><tbody></tbody></table>
+      <svg id="damageChart" viewBox="0 0 256 98" role="slider" tabindex="0" aria-label="Damage over time. Click or drag to scrub time." aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="0" aria-valuetext="0.0 s">
+        <rect class="bg" x="34" y="7" width="216" height="70" rx="3"/>
+        <line class="grid" x1="34" y1="42" x2="250" y2="42"/>
+        <line class="grid" x1="34" y1="7" x2="250" y2="7"/>
+        <line id="dmgRef" class="ref" x1="34" y1="77" x2="250" y2="77" hidden/>
+        <line id="dmgZero" class="zero" x1="34" y1="7" x2="34" y2="77" hidden/>
+        <line id="dmgTear" class="tear" x1="34" y1="7" x2="34" y2="77" hidden/>
+        <polygon id="dmgTearTip" class="tearTip" points="34,7 37,10 34,13 31,10" hidden/>
+        <path id="dmgAreaA" class="areaA"/>
+        <path id="dmgLineB" class="lineB" hidden/>
+        <path id="dmgLineA" class="lineA"/>
+        <line id="dmgHead" class="head" x1="34" y1="7" x2="34" y2="77"/>
+        <polygon id="dmgHeadTip" class="headTip" points="31,3 37,3 34,7"/>
+        <circle id="dmgDotB" class="dotB" cx="34" cy="77" r="2.8" hidden/>
+        <circle id="dmgDotA" class="dotA" cx="34" cy="77" r="3.1"/>
+        <text id="dmgYMax" class="axis y" x="30" y="10">10</text>
+        <text id="dmgYMid" class="axis y" x="30" y="45">5</text>
+        <text id="dmgYMin" class="axis y" x="30" y="77">0</text>
+        <text id="dmgX0" class="axis x" x="34" y="92" text-anchor="start">0 s</text>
+        <text id="dmgX1" class="axis x" x="142" y="92" text-anchor="middle">7.5 s</text>
+        <text id="dmgX2" class="axis x" x="250" y="92" text-anchor="end">15 s</text>
+      </svg>
+    </details>
+  </section>
   <section>
     <h2>Hull</h2>
     <div class="slide"><label for="size">Length</label><output id="sizeOut"></output><input id="size" type="range" min="0" max="100" value="50"></div>

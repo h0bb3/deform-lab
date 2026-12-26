@@ -115,3 +115,59 @@ test('baked and rewound playback keep the bay gas pressure of that moment',()=>{
   live.to(6);live.to(.2);
   assert.ok(Math.max(...live.p)>1e6,'rewound live run lost gas pressure');
 });
+test('damage telemetry tracks tears, strain and spread across Live, Baked, Bent and Rigid',()=>{
+  const def=scenarios.reactor,s=hull(def);
+  const live=new LiveRun(s,def,plain),baked=new BakedRun(s,def,plain);
+  const bent=new ChunkRun(s,def,{...plain,bent:true}),rigid=new ChunkRun(s,def,{...plain,bent:false});
+  assert.deepEqual(live.damageAt(-1),{t:-1,tears:0,strain:0,meanStrain:0,spread:1});
+  assert.deepEqual(live.damageAt(0),{t:0,tears:0,strain:0,meanStrain:0,spread:1});
+  live.to(3);
+  const ls=live.damageSeries();
+  assert.ok(ls.length>20,'expected dense live series');
+  for(let i=1;i<ls.length;i++)assert.ok(ls[i].t>ls[i-1].t,'monotonic time');
+  const d3=live.damageAt(3);
+  assert.equal(d3.tears,live.sim.tears);assert.ok(d3.tears>100&&d3.strain>.2&&d3.meanStrain>0&&d3.spread>1);
+  // Rewinding preserves solved history and matches exact tear count at first tear.
+  const first=live.sim.events.find(e=>e.type==='tear'),atFirst=Math.ceil((first.time+1e-6)*1000)/1000;
+  live.to(atFirst);
+  assert.equal(live.damageAt(atFirst).tears,live.tears);
+  assert.ok(live.tears>=1&&live.tears<d3.tears);
+  assert.ok(live.damageSeries().at(-1).t>=2.99,'rewinding must not drop solved history');
+  // Baked spans the entire clip and agrees with Live at t=2.
+  while(!baked.bake(1e9));
+  const bs=baked.damageSeries();
+  assert.ok(bs.at(-1).t>=def.end-1e-3,'baked series covers clip end');
+  const lb2=live.damageAt(2),bb2=baked.damageAt(2);
+  assert.equal(bb2.tears,lb2.tears);
+  assert.ok(Math.abs(bb2.strain-lb2.strain)<.15,`baked strain ${bb2.strain} vs live ${lb2.strain}`);
+  assert.ok(Math.abs(bb2.spread-lb2.spread)<.05,`baked spread ${bb2.spread} vs live ${lb2.spread}`);
+  // Rigid has zero strain, high spread, and backfills intermediate points on a direct jump.
+  rigid.to(-1);rigid.to(5);
+  const rs=rigid.damageSeries(),r5=rigid.damageAt(5);
+  assert.ok(rs.length>=10,`rigid backfill expected >=10, got ${rs.length}`);
+  assert.equal(r5.tears,0);assert.equal(r5.strain,0);assert.equal(r5.meanStrain,0);assert.ok(r5.spread>3,`rigid spread ${r5.spread}`);
+  rigid.to(1);assert.ok(rigid.damageSeries().at(-1).t>=4.99);
+  // Bent deforms plates (non-zero strain), backfills on a direct jump, and restores exact final pose.
+  bent.to(-1);bent.to(5);
+  const b5=bent.damageAt(5),bentRef=new ChunkRun(s,def,{...plain,bent:true});
+  bentRef.to(5);
+  assert.ok(bent.damageSeries().length>=10);
+  assert.equal(b5.tears,0);assert.ok(b5.strain>.2&&b5.spread>1.2);
+  assert.deepEqual(bent.x,bentRef.x);
+  // Jumping to the end and rewinding to 0.4 s matches a direct open at 0.4 s for both Bent and Rigid.
+  for(const isBent of [true,false]){
+    const jumped=new ChunkRun(s,def,{...plain,bent:isBent}),direct=new ChunkRun(s,def,{...plain,bent:isBent});
+    jumped.to(-1);jumped.to(def.end);jumped.to(.4);
+    direct.to(-1);direct.to(.4);
+    const dj=jumped.damageAt(.4),dd=direct.damageAt(.4);
+    assert.ok(Math.abs(dj.strain-dd.strain)<1e-6,`bent=${isBent} jumped strain ${dj.strain} vs direct ${dd.strain}`);
+    assert.ok(Math.abs(dj.spread-dd.spread)<1e-6,`bent=${isBent} jumped spread ${dj.spread} vs direct ${dd.spread}`);
+  }
+  // Collision with spine corner quads stays finite across all techniques.
+  const cdef=scenarios.collision,cs=hull(cdef);
+  for(const run of [new LiveRun(cs,cdef,plain),new ChunkRun(cs,cdef,{...plain,bent:true}),new ChunkRun(cs,cdef,{...plain,bent:false})]){
+    run.to(-1);run.to(3);
+    const d=run.damageAt(3);
+    for(const k of ['tears','strain','meanStrain','spread'])assert.ok(Number.isFinite(d[k]),`non-finite ${k}`);
+  }
+});
