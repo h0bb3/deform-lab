@@ -225,7 +225,7 @@ body.plain #note{left:50%;top:45%}
     <div class="row"><label for="quality">Detail</label><select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
     <div id="angles" role="group" aria-label="Camera angle"><button type="button" data-angle="quarter" aria-pressed="true">Quarter</button><button type="button" data-angle="side" aria-pressed="false">Side</button><button type="button" data-angle="top" aria-pressed="false">Top</button><button type="button" data-angle="bow" aria-pressed="false">Bow</button></div>
     <div class="actions"><button id="home" type="button">Reset camera</button><button id="savePng" type="button" aria-label="Save PNG">Save PNG</button></div>
-    <p id="keys" aria-label="Keyboard shortcuts"><span><kbd>Space</kbd> play/pause</span><span title="Hold Shift for finer steps"><kbd>←/→</kbd> step</span><span><kbd>T</kbd> first tear</span><span><kbd>R</kbd> replay</span><span><kbd>H</kbd> hide UI</span></p>
+    <div id="keys" role="group" aria-label="Keyboard shortcuts"><span><kbd>Space</kbd> play/pause</span><span title="Hold Shift for finer steps"><kbd>←/→</kbd> step<span class="sr"> (hold Shift for finer steps)</span></span><span><kbd>T</kbd> first tear</span><span><kbd>R</kbd> replay</span><span><kbd>H</kbd> hide UI</span></div>
   </section>
 </aside>
 <footer>
@@ -241,6 +241,6 @@ body.plain #note{left:50%;top:45%}
 </footer>
 <p id="note" role="status" hidden></p>
 <span id="announced" class="sr" role="status"></span>
-<script type="module" src="lab.js?v=482c064bbc07"></script>
+<script type="module" src="lab.js?v=463fd7b33ea2"></script>
 </body>
 </html>

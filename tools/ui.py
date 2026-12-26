@@ -691,12 +691,13 @@ def cam(b):
     init=p.evaluate("""({
       pressed:[...document.querySelectorAll('#angles button')].map(b=>[b.dataset.angle,b.getAttribute('aria-pressed')]),
       keysVis:getComputedStyle(keys).display!=='none',
+      keysRole:keys.getAttribute('role'),
       keysText:keys.textContent,
       wide:document.documentElement.scrollWidth-innerWidth
     })""")
-    check(f'desktop initial Quarter active and shortcuts readable ({init["keysVis"]})',
+    check(f'desktop initial Quarter active and shortcuts readable ({init["keysVis"]}, role={init["keysRole"]})',
           init['pressed']==[['quarter','true'],['side','false'],['top','false'],['bow','false']]
-          and init['keysVis'] and all(k in init['keysText'] for k in ('Space','←/→','T','R','H')) and init['wide']==0)
+          and init['keysVis'] and init['keysRole']=='group' and all(k in init['keysText'] for k in ('Space','←/→','T','R','H')) and init['wide']==0)
     # Paused angle switches wake on-demand render, stay paused at exact time, and update framing.
     t0=p.evaluate('lab.state.t')
     for a,exp_yaw,exp_pitch in (('side',0.0,0.0),('top',0.0,1.48),('bow',1.5708,0.16),('quarter',0.56,0.17)):
@@ -741,11 +742,29 @@ def cam(b):
     p.click('#angles button[data-angle=side]');p.click('#play');p.wait_for_timeout(450)
     side_idle=p.evaluate('({idle:lab.orbit.idle,yaw:lab.orbit.yaw,play:lab.state.playing})')
     check(f'Side stays steady while playing in Cinematic ({side_idle})',side_idle['play'] and side_idle['idle']==0 and abs(side_idle['yaw'])<1e-6)
-    # Uppercase H shortcut hides/restores UI.
-    p.evaluate('document.activeElement?.blur()')
+    # H, T, R shortcuts work immediately after clicking an angle button (no blur needed), while Space keeps button activation.
+    p.click('#play');p.wait_for_timeout(120)
+    p.click('#angles button[data-angle=side]');p.wait_for_timeout(100)
+    p.keyboard.press('Space');p.wait_for_timeout(100)
+    sp_btn=p.evaluate("({play:lab.state.playing,focus:document.activeElement?.dataset?.angle})")
     p.keyboard.press('H');p.wait_for_timeout(80);plain1=p.evaluate("document.body.classList.contains('plain')")
     p.keyboard.press('H');p.wait_for_timeout(80);plain2=p.evaluate("document.body.classList.contains('plain')")
-    check(f'H shortcut toggles plain mode ({plain1}, {plain2})',plain1 and not plain2)
+    p.click('#angles button[data-angle=top]');p.wait_for_timeout(80)
+    p.keyboard.press('T');settle(p)
+    t_btn=p.evaluate("({t:lab.state.t,ft:lab.firstTear(),play:lab.state.playing})")
+    p.click('#angles button[data-angle=bow]');p.wait_for_timeout(80)
+    p.keyboard.press('R');p.wait_for_timeout(200)
+    r_btn=p.evaluate("({t:lab.state.t,play:lab.state.playing})")
+    check(f'button focus keeps Space on button while H/T/R work directly ({sp_btn}, H={plain1}/{plain2}, T={t_btn}, R={r_btn})',
+          not sp_btn['play'] and sp_btn['focus']=='side' and plain1 and not plain2
+          and t_btn['ft'] is not None and abs(t_btn['t']-t_btn['ft'])<1e-3 and not t_btn['play']
+          and r_btn['play'] and r_btn['t']<0)
+    # Slow collision Bow uses elevated forward-bow angle over the station with W=0.9 framing.
+    p.goto(url+'?scene=collision&t=2.5&detail=low');p.wait_for_function('window.lab');settle(p)
+    p.click('#angles button[data-angle=bow]');p.wait_for_timeout(150)
+    cb=p.evaluate("({angle:lab.orbit.angle,yaw:lab.orbit.yaw,pitch:lab.orbit.pitch,fitted:lab.views[0].fitted})")
+    check(f'Slow collision Bow uses clear forward-elevated framing ({cb})',
+          cb['angle']=='bow' and abs(cb['yaw']-1.12)<1e-2 and abs(cb['pitch']-0.48)<1e-2 and cb['fitted'].startswith('bow|'))
     p.close()
     # Phone 390x844 portrait + 844x390 landscape
     pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True)

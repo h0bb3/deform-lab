@@ -163,7 +163,7 @@ class View{
     const T=Math.tan(cam.fov*Math.PI/360),A=w/h,back=new Vector3(Math.sin(spec.yaw)*Math.cos(spec.pitch),Math.sin(spec.pitch),Math.cos(spec.yaw)*Math.cos(spec.pitch));
     const right=new Vector3(0,1,0).cross(back).normalize(),up=back.clone().cross(right);
     const baseAt=spec.target?new Vector3(...spec.target):this.centre.clone(),at=baseAt.clone(),p=new Vector3();
-    const W=this.def.hulls.length>1?1.06:.9,H=.72;
+    const W=preset==='quarter'&&this.def.hulls.length>1?1.06:.9,H=.72;
     let front=0;
     if(preset!=='quarter')for(const q of this.points)front=Math.max(front,p.copy(q).sub(baseAt).dot(back));
     const minD=preset!=='quarter'?front+460:0;
@@ -330,10 +330,16 @@ function syncSave(){
   if(ok)btn.removeAttribute('aria-disabled');else btn.setAttribute('aria-disabled','true');
   btn.title=ok?(state.compare?'Save side-by-side comparison as PNG':'Save current view as PNG'):'Waiting for all views to reach the same moment';
 }
-function renderStill(){
-  const box=views[0].run,k=orbit.target;let far=300;const go=views[0].off??views[0].drift();
+function shadowRadius(){
+  const v=views[0],box=v.run,k=orbit.target,d0=v.drift();
+  v.frame(stage.camera,orbit.preset);
+  const go=orbit.raw?d0:[v.base.shift.x+d0[0],v.base.shift.y+d0[1],v.base.shift.z+d0[2]];
+  let far=300;
   for(let i=0;i<box.N;i+=7){const d=Math.hypot(box.x[i*3]-k.x-go[0],box.x[i*3+1]-k.y-go[1],box.x[i*3+2]-k.z-go[2]);if(d>far)far=d;}
-  far=Math.min(far+40,1500);
+  return Math.min(far+40,1500);
+}
+function renderStill(){
+  const k=orbit.target,far=shadowRadius();
   stage.u.uStressView.value=state.stress?1:0;
   stage.u.uDetail.value=clamp(metres()/1200,.35,5);
   stage.u.uStreak.value=.05;
@@ -407,7 +413,7 @@ const angleList=['quarter','side','top','bow'];
 function angleSpec(name,def){
   if(name==='side')return {yaw:0,pitch:0,dist:def.camera.dist,target:null};
   if(name==='top')return {yaw:0,pitch:1.48,dist:def.camera.dist,target:null};
-  if(name==='bow')return {yaw:Math.PI/2,pitch:.16,dist:def.camera.dist,target:null};
+  if(name==='bow')return def.hulls.length>1?{yaw:1.12,pitch:.48,dist:def.camera.dist,target:null}:{yaw:Math.PI/2,pitch:.16,dist:def.camera.dist,target:null};
   return def.camera;
 }
 function syncAngles(){
@@ -628,9 +634,7 @@ function draw(dt){
     $('note').hidden=there;if(!there&&ready)$('note').textContent=`Solving to ${(goal*metres()/1200).toFixed(1)} s`;
   }
   state.t=t;
-  const box=views[0].run,k=orbit.target;let far=300;const go=views[0].off??views[0].drift();
-  for(let i=0;i<box.N;i+=7){const d=Math.hypot(box.x[i*3]-k.x-go[0],box.x[i*3+1]-k.y-go[1],box.x[i*3+2]-k.z-go[2]);if(d>far)far=d;}
-  far=Math.min(far+40,1500);
+  const k=orbit.target,far=shadowRadius();
   stage.u.uStressView.value=state.stress?1:0;
   stage.u.uDetail.value=clamp(metres()/1200,.35,5);
   stage.u.uStreak.value=.05;
@@ -765,9 +769,9 @@ function wire(){
       stepTime((e.key==='ArrowRight'?1:-1)*(e.shiftKey?FINE_STEP:STEP),e.shiftKey,!e.repeat);
       return;
     }
-    if(e.target.matches('input,select,button'))return;
+    if(e.target.matches('input,select,textarea')||e.target.isContentEditable)return;
     const k=e.key.toLowerCase();
-    if(e.key===' '){e.preventDefault();toggle();}
+    if(e.key===' '){if(e.target.matches('button'))return;e.preventDefault();toggle();}
     if(k==='r')restart();
     if(k==='t')jumpFirstTear();
     if(k==='h'){document.body.classList.toggle('plain');layout();}
