@@ -793,13 +793,15 @@ def cam(b):
     rows_l=len({round(c/16) for c in pp.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
     check(f'phone 844x390 landscape angles >=36px, zero overflow, 1 footer row ({pl}, rows={rows_l})',pl['minH']>=36 and pl['wide']==0 and rows_l==1)
     pctx.close()
-def png_diff_ratio(path_a,path_b):
+def png_diff_ratio(path_a,path_b,x0=0,x1=None):
     wa,ha,ba,ra=read_png(path_a);wb,hb,bb,rb=read_png(path_b)
     if (wa,ha)!=(wb,hb):return 1.0
+    if x1 is None:x1=wa
     changed=total=0
-    for y in range(0,ha,max(1,ha//180)):
+    step_y=max(1,ha//180);step_x=max(1,(x1-x0)//240)
+    for y in range(0,ha,step_y):
         a=ra[y];b=rb[y]
-        for x in range(0,wa,max(1,wa//240)):
+        for x in range(x0,x1,step_x):
             ia=x*ba;ib=x*bb;total+=1
             if max(abs(a[ia]-b[ib]),abs(a[ia+1]-b[ib+1]),abs(a[ia+2]-b[ib+2]))>18:changed+=1
     return changed/max(1,total)
@@ -819,9 +821,13 @@ def plates(b):
     })()""")
     init=p.evaluate("({st:lab.state.plates,chk:plates.checked,u:lab.stage.u.uPlateGrid.value,leg:plateLegend.hidden,q:location.search,wide:document.documentElement.scrollWidth-innerWidth})")
     check(f'desktop default Show plates off and URL clean ({init})',not init['st'] and not init['chk'] and init['u']==0 and init['leg'] and 'plates=' not in init['q'] and init['wide']==0)
-    # Save PNG with plates off as baseline for exact pixel comparison.
+    # Save two baseline PNGs with plates off (negative control) to verify repeat renders stay identical.
     with p.expect_download(timeout=15000) as dl:p.click('#savePng')
     f_off='shots/plates-desk-png-off.png';dl.value.save_as(f_off)
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_off2='shots/plates-desk-png-off2.png';dl.value.save_as(f_off2)
+    diff_neg=png_diff_ratio(f_off,f_off2)
+    check(f'desktop Save PNG negative control (off vs off diff={diff_neg:.4f})',diff_neg<0.001)
     # Toggle Show plates on while paused & settled -> wakes render, updates uniform/URL/legend, and settles back to 0 renders.
     t0=p.evaluate('lab.state.t')
     p.evaluate('window.__plRenders=0')
@@ -840,8 +846,8 @@ def plates(b):
     check(f'desktop Save PNG includes plate grid (diff={diff_on:.4f}, {w_on}x{h_on})',png_nonblank(w_on,h_on,b_on,r_on) and diff_on>0.01)
     # Combine with Show strain -> plateLegend picks up strain styling and both stay active.
     p.check('#stress');p.wait_for_timeout(200)
-    both=p.evaluate("({stress:lab.state.stress,plates:lab.state.plates,uS:lab.stage.u.uStressView.value,uP:lab.stage.u.uPlateGrid.value,legS:legend.hidden,legP:plateLegend.hidden,cls:plateLegend.classList.contains('strain'),q:location.search})")
-    check(f'Show plates + Show strain both active ({both})',both['stress'] and both['plates'] and both['uS']==1 and both['uP']==1 and not both['legS'] and not both['legP'] and both['cls'] and 'stress=1' in both['q'] and 'plates=1' in both['q'])
+    both=p.evaluate("({stress:lab.state.stress,plates:lab.state.plates,uS:lab.stage.u.uStressView.value,uP:lab.stage.u.uPlateGrid.value,legS:legend.hidden,legP:plateLegend.hidden,cls:plateLegend.classList.contains('strain'),splitVis:getComputedStyle(plateLegend.querySelector('.splitKey')).display!=='none',q:location.search})")
+    check(f'Show plates + Show strain both active and hide duplicate torn-seam key ({both})',both['stress'] and both['plates'] and both['uS']==1 and both['uP']==1 and not both['legS'] and not both['legP'] and both['cls'] and not both['splitVis'] and 'stress=1' in both['q'] and 'plates=1' in both['q'])
     p.screenshot(path='shots/plates-desk-both.png')
     p.uncheck('#stress');p.wait_for_timeout(150)
     # Compare with preserves Show plates across both panes and Save PNG captures both panes with plate lines.
@@ -854,8 +860,10 @@ def plates(b):
     check('toggling Show plates off removes plates=1 from URL',not p.evaluate('lab.state.plates') and 'plates=' not in p.evaluate('location.search') and p.evaluate('plateLegend.hidden'))
     with p.expect_download(timeout=15000) as dl:p.click('#savePng')
     f_cmp_off='shots/plates-desk-cmp-off.png';dl.value.save_as(f_cmp_off)
-    diff_cmp=png_diff_ratio(f_cmp_off,f_cmp_on)
-    check(f'Compare with Save PNG reflects Show plates (diff={diff_cmp:.4f})',diff_cmp>0.01)
+    wc,hc,_,_=read_png(f_cmp_on)
+    diff_cmp_l=png_diff_ratio(f_cmp_off,f_cmp_on,0,wc//2)
+    diff_cmp_r=png_diff_ratio(f_cmp_off,f_cmp_on,wc//2,wc)
+    check(f'Compare with Save PNG reflects Show plates on both halves (L={diff_cmp_l:.4f}, R={diff_cmp_r:.4f})',diff_cmp_l>0.01 and diff_cmp_r>0.01)
     # Copy link with plates=1 and reopen in a fresh page -> lands paused at exact moment with Show plates enabled.
     p.check('#plates');p.wait_for_timeout(150)
     p.click('#share');p.wait_for_timeout(120)

@@ -4383,7 +4383,7 @@ void main(){
       float dark=step(.5,fract(sec*3.1+.18+(abs(vRest.y)>40.?.12:0.)));
       paint=mix(paint,vec3(.085,.095,.11),dark*.82);
       float band=step(abs(fract(sec*3.1+.18+(abs(vRest.y)>40.?.12:0.))-.515),.013);
-      paint=mix(paint,vec3(.62,.17,.045),band*.9);
+      paint=mix(paint,vec3(.62,.17,.045),band*.9*(1.-uPlateGrid));
     }
     col=paint*(.28+1.3*tone)*(.72+.56*big.b);
     if(type==5)col*=.55+.6*rnd;
@@ -4437,8 +4437,8 @@ void main(){
     s=mix(s,vec3(1.,.36,.05),smoothstep(.0008,.035,pull));s=mix(s,vec3(1.,.95,.6),rim*step(.01,heat));
     c=s*(.25+.75*max(dot(normalize(vN),normalize(uSun+v)),0.));
   }
+  vec2 fw=fwidth(vST);
   if(uPlateGrid>.5&&type<=4){
-    vec2 fw=fwidth(vST);
     vec4 d=vec4(
       fw.y>1e-5?vST.y/fw.y:1e4,
       fw.x>1e-5?(1.-vST.x)/fw.x:1e4,
@@ -4447,9 +4447,11 @@ void main(){
     );
     vec2 fade=clamp(1.-fw*1.2,.25,1.);
     vec4 f4=vec4(fade.y,fade.x,fade.y,fade.x);
-    vec4 baseLine=(1.-smoothstep(.15,1.15,d))*f4;
+    vec4 haloLine=(1.-smoothstep(.65,1.85,d))*f4;
+    vec4 baseLine=(1.-smoothstep(.12,1.05,d))*f4;
     vec4 openW=smoothstep(.005,.22,vSeam);
     vec4 tearLine=(1.-smoothstep(.35,2.2,d))*openW;
+    float halo=max(max(haloLine.x,haloLine.y),max(haloLine.z,haloLine.w));
     float grid=max(max(baseLine.x,baseLine.y),max(baseLine.z,baseLine.w));
     float tear=max(max(tearLine.x,tearLine.y),max(tearLine.z,tearLine.w));
     if(type==2){
@@ -4458,13 +4460,13 @@ void main(){
       tear=max(tear,smoothstep(.005,.22,eo)*.85);
     }
     if(uStressView>.5){
-      c=mix(c,vec3(.88,.93,.98),grid*.44);
+      c*=1.-halo*.38;
+      c=mix(c,vec3(.88,.93,.98),grid*.62);
       c=mix(c,vec3(2.1,1.98,1.05),tear*.92);
     }else{
-      float lum=dot(c,vec3(.2126,.7152,.0722));
-      vec3 gridCol=mix(vec3(.38,.82,1.),vec3(.06,.14,.22),smoothstep(.65,1.05,lum));
-      c=mix(c,gridCol,grid*.55);
-      c=mix(c,vec3(1.95,.54,.07),tear*.9);
+      c*=1.-halo*.56;
+      c=mix(c,vec3(.40,.84,1.),grid*.72);
+      c=mix(c,vec3(2.2,.56,.05),tear*.92);
     }
   }
   o=vec4(min(max(c,0.),vec3(60.)),1.);

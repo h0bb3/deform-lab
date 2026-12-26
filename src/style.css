@@ -60,9 +60,9 @@ tr.now th{color:var(--hot)}
 #measure:disabled{cursor:default}
 #resetHull[aria-disabled=true],#savePng[aria-disabled=true]{opacity:.35;cursor:default}
 .off label{color:var(--dim)}.off input{opacity:.35;cursor:default}
-#legend,#plateLegend{margin:0 0 6px;color:#c9c8c3;font-size:13px}#legend i,#plateLegend i{display:inline-block;width:10px;height:10px;margin:0 5px 0 0}#legend i+i,#legend i:not(:first-child),#plateLegend i+i,#plateLegend i:not(:first-child){margin-left:10px}
+#legend,#plateLegend{margin:0 0 6px;color:#c9c8c3;font-size:13px}#legend i,#plateLegend i{display:inline-block;width:10px;height:10px;margin:0 5px 0 0}#legend i+i,#legend i:not(:first-child),#plateLegend .splitKey{margin-left:10px}
 .press{background:#4aa8ff}.pull{background:#ff8a2a}.torn{background:#fff3c4}
-.seam{background:#5ec4f5}.split{background:#f07a35}#plateLegend.strain .seam{background:#dce8f5}#plateLegend.strain .split{background:#fff3a8}
+.seam{background:#7cb0c0}.split{background:#eb9f56}#plateLegend.strain .seam{background:#aeb4bc}#plateLegend.strain .splitKey{display:none}
 #measure:not(:disabled):hover,#resetHull:not([aria-disabled=true]):hover,#home:hover,#savePng:not([aria-disabled=true]):hover,#again:hover,#play:hover,#more:hover,#closePanel:hover,#share:hover,#firstTear:hover,#step button:not([aria-disabled=true]):hover{background:#ffffff14}
 footer button{white-space:nowrap}
 #share{min-width:86px}

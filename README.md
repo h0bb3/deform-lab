@@ -26,6 +26,6 @@ npm run build
 npm test
 ```
 
-The page is built into `docs/`. Links carry the current setup and, when paused or copied with *Copy link*, the chosen moment: `?scene=collision&tech=live&with=bent&t=2.5` (plus `size`, `strength`, `ductility`, `energy`, `speed`, `pace`, `stress`, `detail` and `at` when changed). With *Detail* left on *Auto*, each device picks its own plate count, so a link opened on a phone and on a desktop can tear slightly differently; pick a fixed *Detail* level to match them.
+The page is built into `docs/`. Links carry the current setup and, when paused or copied with *Copy link*, the chosen moment: `?scene=collision&tech=live&with=bent&t=2.5` (plus `size`, `strength`, `ductility`, `energy`, `speed`, `pace`, `stress`, `plates`, `detail` and `at` when changed). With *Detail* left on *Auto*, each device picks its own plate count, so a link opened on a phone and on a desktop can tear slightly differently; pick a fixed *Detail* level to match them.
 
 MIT. Uses [three.js](https://threejs.org).

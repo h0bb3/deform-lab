@@ -47,7 +47,7 @@
     <div class="slide"><label for="speed">Time scale</label><output id="speedOut"></output><input id="speed" type="range" min="0" max="100" value="60"></div>
     <div class="checks"><label class="check"><input type="checkbox" id="stress"><span>Show strain</span></label><label class="check"><input type="checkbox" id="plates"><span>Show plates</span></label></div>
     <p id="legend" hidden><i class="press"></i>pressed <i class="pull"></i>stretched <i class="torn"></i>torn</p>
-    <p id="plateLegend" hidden><i class="seam"></i>plate seam <i class="split"></i>torn seam</p>
+    <p id="plateLegend" hidden><i class="seam"></i>plate seam <span class="splitKey"><i class="split"></i>torn seam</span></p>
     <div class="row"><label for="quality">Detail</label><select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
     <div id="angles" role="group" aria-label="Camera angle"><button type="button" data-angle="quarter" aria-pressed="true">Quarter</button><button type="button" data-angle="side" aria-pressed="false">Side</button><button type="button" data-angle="top" aria-pressed="false">Top</button><button type="button" data-angle="bow" aria-pressed="false">Bow</button></div>
     <div class="actions"><button id="home" type="button">Reset camera</button><button id="savePng" type="button" aria-label="Save PNG">Save PNG</button></div>

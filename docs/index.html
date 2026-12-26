@@ -69,9 +69,9 @@ tr.now th{color:var(--hot)}
 #measure:disabled{cursor:default}
 #resetHull[aria-disabled=true],#savePng[aria-disabled=true]{opacity:.35;cursor:default}
 .off label{color:var(--dim)}.off input{opacity:.35;cursor:default}
-#legend,#plateLegend{margin:0 0 6px;color:#c9c8c3;font-size:13px}#legend i,#plateLegend i{display:inline-block;width:10px;height:10px;margin:0 5px 0 0}#legend i+i,#legend i:not(:first-child),#plateLegend i+i,#plateLegend i:not(:first-child){margin-left:10px}
+#legend,#plateLegend{margin:0 0 6px;color:#c9c8c3;font-size:13px}#legend i,#plateLegend i{display:inline-block;width:10px;height:10px;margin:0 5px 0 0}#legend i+i,#legend i:not(:first-child),#plateLegend .splitKey{margin-left:10px}
 .press{background:#4aa8ff}.pull{background:#ff8a2a}.torn{background:#fff3c4}
-.seam{background:#5ec4f5}.split{background:#f07a35}#plateLegend.strain .seam{background:#dce8f5}#plateLegend.strain .split{background:#fff3a8}
+.seam{background:#7cb0c0}.split{background:#eb9f56}#plateLegend.strain .seam{background:#aeb4bc}#plateLegend.strain .splitKey{display:none}
 #measure:not(:disabled):hover,#resetHull:not([aria-disabled=true]):hover,#home:hover,#savePng:not([aria-disabled=true]):hover,#again:hover,#play:hover,#more:hover,#closePanel:hover,#share:hover,#firstTear:hover,#step button:not([aria-disabled=true]):hover{background:#ffffff14}
 footer button{white-space:nowrap}
 #share{min-width:86px}
@@ -225,7 +225,7 @@ body.plain #note{left:50%;top:45%}
     <div class="slide"><label for="speed">Time scale</label><output id="speedOut"></output><input id="speed" type="range" min="0" max="100" value="60"></div>
     <div class="checks"><label class="check"><input type="checkbox" id="stress"><span>Show strain</span></label><label class="check"><input type="checkbox" id="plates"><span>Show plates</span></label></div>
     <p id="legend" hidden><i class="press"></i>pressed <i class="pull"></i>stretched <i class="torn"></i>torn</p>
-    <p id="plateLegend" hidden><i class="seam"></i>plate seam <i class="split"></i>torn seam</p>
+    <p id="plateLegend" hidden><i class="seam"></i>plate seam <span class="splitKey"><i class="split"></i>torn seam</span></p>
     <div class="row"><label for="quality">Detail</label><select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
     <div id="angles" role="group" aria-label="Camera angle"><button type="button" data-angle="quarter" aria-pressed="true">Quarter</button><button type="button" data-angle="side" aria-pressed="false">Side</button><button type="button" data-angle="top" aria-pressed="false">Top</button><button type="button" data-angle="bow" aria-pressed="false">Bow</button></div>
     <div class="actions"><button id="home" type="button">Reset camera</button><button id="savePng" type="button" aria-label="Save PNG">Save PNG</button></div>
@@ -245,6 +245,6 @@ body.plain #note{left:50%;top:45%}
 </footer>
 <p id="note" role="status" hidden></p>
 <span id="announced" class="sr" role="status"></span>
-<script type="module" src="lab.js?v=37d95067d118"></script>
+<script type="module" src="lab.js?v=8054315d957a"></script>
 </body>
 </html>
