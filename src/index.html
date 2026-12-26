@@ -78,6 +78,11 @@
     <div class="checks"><label class="check"><input type="checkbox" id="stress"><span>Show strain</span></label><label class="check"><input type="checkbox" id="plates"><span>Show plates</span></label></div>
     <p id="legend" hidden><i class="press"></i>pressed <i class="pull"></i>stretched <i class="torn"></i>torn</p>
     <p id="plateLegend" hidden><i class="seam"></i>plate seam <span class="splitKey"><i class="split"></i>torn seam</span></p>
+    <label class="check"><input type="checkbox" id="cutaway"><span>Cutaway</span></label>
+    <div id="cutControls" hidden>
+      <div id="cutAxis" role="radiogroup" aria-label="Cutaway plane"><button type="button" role="radio" data-axis="side" aria-checked="true">Side</button><button type="button" role="radio" data-axis="slice" aria-checked="false">Slice</button></div>
+      <div class="slide"><label for="cutDepth">Cut depth</label><output id="cutDepthOut"></output><input id="cutDepth" type="range" min="0" max="100" value="55"></div>
+    </div>
     <div class="row"><label for="quality">Detail</label><select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
     <div id="angles" role="group" aria-label="Camera angle"><button type="button" data-angle="quarter" aria-pressed="true">Quarter</button><button type="button" data-angle="side" aria-pressed="false">Side</button><button type="button" data-angle="top" aria-pressed="false">Top</button><button type="button" data-angle="bow" aria-pressed="false">Bow</button></div>
     <div class="actions"><button id="home" type="button">Reset camera</button><button id="savePng" type="button" aria-label="Save PNG">Save PNG</button></div>

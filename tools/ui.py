@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe|damage ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe|damage|cutaway ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe','damage']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe','damage','cutaway']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -1295,6 +1295,163 @@ def damage(b):
     pp.screenshot(path='shots/damage-phone-landscape.png')
     check(f'landscape 844x390 damage chart fits cleanly ({lmob})',lmob['minBtn']>=36 and lmob['fits'] and lmob['wide']==0 and rows_fn(pp)==1)
     pctx.close()
+def cutaway(b):
+    """GPU Cutaway (Side/Slice + depth slider + interior bays & gas pressure) on desktop & mobile: toggle, mode/depth, idle wake/settle, combos, Compare/Curtain, URL sharing, Save PNG."""
+    os.makedirs('shots',exist_ok=True)
+    rows_fn=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    # Desktop 1440x900
+    ctx=b.new_context(viewport={'width':1440,'height':900},permissions=['clipboard-read','clipboard-write'],accept_downloads=True)
+    p=ctx.new_page();note(p,'cutaway-desk')
+    errs=[];p.on('pageerror',lambda e:errs.append(str(e)))
+    p.goto(url+'?scene=reactor&t=0.8&detail=low');p.wait_for_function('window.lab');settle(p)
+    p.wait_for_timeout(1100)
+    init=p.evaluate("""({
+      on:lab.state.cutaway,axis:lab.state.cutAxis,depth:lab.state.cutDepth,
+      chk:cutaway.checked,ctrlHid:cutControls.hidden,
+      u:[lab.stage.u.uCut.value.x,lab.stage.u.uCut.value.y,lab.stage.u.uCut.value.z,lab.stage.u.uCut.value.w],
+      q:location.search,wide:document.documentElement.scrollWidth-innerWidth
+    })""")
+    check(f'desktop Cutaway off by default ({init})',not init['on'] and not init['chk'] and init['ctrlHid'] and init['u']==[0,0,0,0] and 'cut=' not in init['q'] and init['wide']==0)
+    # Baseline Save PNG with Cutaway OFF
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_off='shots/cutaway-desk-png-off.png';dl.value.save_as(f_off)
+    p.evaluate("""(()=>{
+      window.__cRenders=0;
+      const orig=lab.stage.render.bind(lab.stage);
+      lab.stage.render=function(...a){window.__cRenders++;return orig(...a);};
+    })()""")
+    t0=p.evaluate('lab.state.t')
+    tris_off=p.evaluate('lab.views[0].model.triangles')
+    # Toggle Cutaway ON while paused & settled -> wakes render, reveals controls, draws all bays, updates URL, settles to 0 renders.
+    p.locator('#cutaway').scroll_into_view_if_needed();p.wait_for_timeout(80)
+    p.evaluate('window.__cRenders=0')
+    p.check('#cutaway');p.wait_for_timeout(200)
+    on_st=p.evaluate("""({
+      on:lab.state.cutaway,chk:cutaway.checked,ctrlHid:cutControls.hidden,
+      sideChk:document.querySelector('#cutAxis button[data-axis=side]').getAttribute('aria-checked'),
+      sliceChk:document.querySelector('#cutAxis button[data-axis=slice]').getAttribute('aria-checked'),
+      depth:lab.state.cutDepth,out:cutDepthOut.textContent,
+      u:[lab.stage.u.uCut.value.x,lab.stage.u.uCut.value.y,lab.stage.u.uCut.value.z,lab.stage.u.uCut.value.w],
+      tris:lab.views[0].model.triangles,q:location.search,t:lab.state.t,play:lab.state.playing,renders:window.__cRenders
+    })""")
+    p.evaluate('window.__cRenders=0');p.wait_for_timeout(600)
+    settled=p.evaluate('window.__cRenders')
+    check(f'desktop Cutaway on wakes ({on_st["renders"]}), settles ({settled}), draws all bays ({tris_off}->{on_st["tris"]}), syncs URL/UI',
+          on_st['on'] and on_st['chk'] and not on_st['ctrlHid'] and on_st['sideChk']=='true' and on_st['sliceChk']=='false'
+          and on_st['depth']==55 and on_st['out']=='55 %' and on_st['u'][2]==1 and on_st['tris']>tris_off
+          and 'cut=side' in on_st['q'] and abs(on_st['t']-t0)<1e-6 and not on_st['play'] and on_st['renders']>=1 and settled==0)
+    p.screenshot(path='shots/cutaway-desk-side.png')
+    # Save PNG with Cutaway ON -> differs clearly from OFF baseline, and zero magenta pixels from negative fire light.
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_side='shots/cutaway-desk-png-side.png';dl.value.save_as(f_side)
+    ws,hs,bs,rs=read_png(f_side);diff_side=png_diff_ratio(f_off,f_side)
+    mags=sum(1 for row in rs for x in range(0,ws*bs,bs) if row[x]>120 and row[x+2]>100 and row[x+1]<60)
+    check(f'desktop Save PNG reflects Side cutaway (diff={diff_side:.4f}, magenta={mags})',png_nonblank(ws,hs,bs,rs) and diff_side>0.02 and mags==0)
+    # Switch plane to Slice & test keyboard arrow navigation in #cutAxis without stepping time.
+    p.evaluate('window.__cRenders=0')
+    p.click('#cutAxis button[data-axis=slice]');p.wait_for_timeout(180)
+    sl_st=p.evaluate("({axis:lab.state.cutAxis,u:[lab.stage.u.uCut.value.x,lab.stage.u.uCut.value.z],q:location.search,t:lab.state.t,renders:window.__cRenders})")
+    p.focus('#cutAxis button[data-axis=slice]');p.keyboard.press('ArrowLeft');p.wait_for_timeout(100)
+    kb_back=p.evaluate('({axis:lab.state.cutAxis,t:lab.state.t})')
+    p.keyboard.press('ArrowRight');p.wait_for_timeout(100)
+    kb_fwd=p.evaluate('({axis:lab.state.cutAxis,t:lab.state.t})')
+    check(f'Slice mode & radiogroup keyboard navigation preserve moment ({sl_st})',
+          sl_st['axis']=='slice' and sl_st['u']==[1,0] and 'cut=slice' in sl_st['q'] and abs(sl_st['t']-t0)<1e-6 and sl_st['renders']>=1
+          and kb_back['axis']=='side' and kb_fwd['axis']=='slice' and abs(kb_fwd['t']-t0)<1e-6)
+    # Adjust depth slider -> wakes render, updates output, uniform, URL, and Save PNG differs from Side.
+    p.evaluate('window.__cRenders=0')
+    slide(p,'cutDepth',35);p.wait_for_timeout(200)
+    dp_st=p.evaluate("({depth:lab.state.cutDepth,out:cutDepthOut.textContent,w:lab.stage.u.uCut.value.w,q:location.search,renders:window.__cRenders})")
+    p.evaluate('window.__cRenders=0');p.wait_for_timeout(500)
+    dp_still=p.evaluate('window.__cRenders')
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_slice='shots/cutaway-desk-png-slice.png';dl.value.save_as(f_slice)
+    diff_slice=png_diff_ratio(f_side,f_slice)
+    check(f'Cut depth slider updates uniform/output/URL, wakes ({dp_st["renders"]}), settles ({dp_still}), PNG diff={diff_slice:.4f}',
+          dp_st['depth']==35 and dp_st['out']=='35 %' and dp_st['w']>150 and 'cut=slice-35' in dp_st['q'] and dp_st['renders']>=1 and dp_still==0 and diff_slice>0.02)
+    p.screenshot(path='shots/cutaway-desk-slice.png')
+    # Combos: Cutaway + Show strain + Show plates
+    p.click('#cutAxis button[data-axis=side]');slide(p,'cutDepth',55);p.wait_for_timeout(150)
+    p.check('#stress');p.check('#plates');p.wait_for_timeout(180)
+    combo=p.evaluate("({cut:lab.state.cutaway,stress:lab.state.stress,plates:lab.state.plates,q:location.search})")
+    check(f'Cutaway combines cleanly with Show strain and Show plates ({combo})',
+          combo['cut'] and combo['stress'] and combo['plates'] and 'cut=side' in combo['q'] and 'stress=1' in combo['q'] and 'plates=1' in combo['q'])
+    p.uncheck('#stress');p.uncheck('#plates');p.wait_for_timeout(120)
+    # Compare with (Side by side and Curtain) across techniques: Cutaway affects BOTH halves in Save PNG.
+    p.locator('#compare').set_checked(True);p.select_option('#other','bent');settle(p)
+    p.screenshot(path='shots/cutaway-desk-split.png')
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_cmp_on='shots/cutaway-desk-cmp-on.png';dl.value.save_as(f_cmp_on)
+    p.uncheck('#cutaway');p.wait_for_timeout(150)
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_cmp_off='shots/cutaway-desk-cmp-off.png';dl.value.save_as(f_cmp_off)
+    wc,hc,_,_=read_png(f_cmp_on)
+    dl_cmp=png_diff_ratio(f_cmp_off,f_cmp_on,0,wc//2);dr_cmp=png_diff_ratio(f_cmp_off,f_cmp_on,wc//2,wc)
+    check(f'Compare Side by side Save PNG shows Cutaway on both halves (L={dl_cmp:.4f}, R={dr_cmp:.4f})',dl_cmp>0.02 and dr_cmp>0.02)
+    # Curtain mode + Copy link with non-default depth -> reopen restores exact Cutaway + Curtain + moment.
+    p.check('#cutaway');slide(p,'cutDepth',40);p.click('#compareMode button[data-mode=curtain]');p.wait_for_timeout(200)
+    p.screenshot(path='shots/cutaway-desk-curtain.png')
+    p.click('#share');p.wait_for_timeout(120)
+    clip=p.evaluate('navigator.clipboard.readText()')
+    check(f'Copy link carries cut=side-40 and wipe=1 ({clip})','cut=side-40' in clip and 'wipe=1' in clip and 'with=bent' in clip)
+    p2=ctx.new_page();note(p2,'cutaway-link');p2.on('pageerror',lambda e:errs.append(str(e)))
+    p2.goto(clip);p2.wait_for_function('window.lab');settle(p2)
+    re=p2.evaluate("({on:lab.state.cutaway,axis:lab.state.cutAxis,depth:lab.state.cutDepth,ctrlHid:cutControls.hidden,wipe:lab.state.wipe,u:[lab.stage.u.uCut.value.x,lab.stage.u.uCut.value.z,lab.stage.u.uCut.value.w],tech:lab.views.map(v=>v.tech),t:lab.state.t,runs:lab.views.map(v=>v.run.t),play:lab.state.playing})")
+    check(f'reopened ?cut=side-40 link restores Cutaway + Curtain paused ({re})',
+          re['on'] and re['axis']=='side' and re['depth']==40 and not re['ctrlHid'] and re['wipe']
+          and re['u'][1]==1 and abs(re['u'][2]-30)<0.1 and re['tech']==['live','bent'] and not re['play']
+          and all(abs(r-t0)<1e-6 for r in [re['t'],*re['runs']]))
+    # Reset hull preserves Cutaway; Rigid & Baked work cleanly; pre-tear bay gas pressure is 0 before t=0 and >0.5 at t=0.15.
+    slide(p2,'size',75);p2.wait_for_timeout(120);p2.click('#resetHull');p2.wait_for_timeout(200)
+    check('Reset hull preserves Cutaway state',p2.evaluate('lab.state.cutaway&&lab.state.cutAxis==="side"&&lab.state.cutDepth===40') and 'cut=side-40' in p2.evaluate('location.search'))
+    p2.goto(url+'?scene=reactor&tech=baked&with=rigid&cut=1&t=0.15&detail=low');p2.wait_for_function('window.lab');settle(p2)
+    br=p2.evaluate("({on:lab.state.cutaway,axis:lab.state.cutAxis,depth:lab.state.cutDepth,tech:lab.views.map(v=>v.tech),gasA:Math.max(...lab.views[0].model.gas),gasB:Math.max(...lab.views[1].model.gas),trisA:lab.views[0].model.triangles,trisB:lab.views[1].model.triangles})")
+    check(f'Baked + Rigid with ?cut=1 at t=0.15 shows interior bays & Baked gas pressure ({br})',
+          br['on'] and br['axis']=='side' and br['depth']==55 and br['tech']==['baked','rigid'] and br['gasA']>0.5 and br['gasB']==0 and br['trisA']>100000 and br['trisB']==br['trisA'])
+    p2.goto(url+'?scene=reactor&cut=side&t=-0.5&detail=low');p2.wait_for_function('window.lab');settle(p2)
+    pre=p2.evaluate('({gas:Math.max(...lab.views[0].model.gas),tris:lab.views[0].model.triangles})')
+    check(f'pre-ignition t=-0.5 has zero gas glow and draws all interior bays ({pre})',pre['gas']==0 and pre['tris']>100000)
+    for badq in ('cut=0','cut=false','cut=bogus'):
+        p2.goto(url+f'?{badq}&detail=low');p2.wait_for_function('window.lab');p2.wait_for_timeout(120)
+        check(f'?{badq} keeps Cutaway off',not p2.evaluate('lab.state.cutaway') and 'cut=' not in p2.evaluate('location.search'))
+    p2.close();ctx.close()
+    # Phone 390x844 portrait and 844x390 landscape
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True,accept_downloads=True)
+    pp=pctx.new_page();note(pp,'cutaway-phone');pp.on('pageerror',lambda e:errs.append(str(e)))
+    pp.goto(url+'?scene=reactor&t=0.8&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.tap('#more');pp.wait_for_timeout(350)
+    pp.locator('#cutaway').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    with pp.expect_download(timeout=15000) as dl:pp.tap('#savePng')
+    pf_off='shots/cutaway-phone-off.png';dl.value.save_as(pf_off)
+    pp.locator('label.check:has(#cutaway)').tap();pp.wait_for_timeout(200)
+    pp.locator('#cutDepth').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    pst=pp.evaluate("""({
+      on:lab.state.cutaway,chk:cutaway.checked,ctrlHid:cutControls.hidden,q:location.search,
+      wide:document.documentElement.scrollWidth-innerWidth,
+      chkH:document.querySelector('label.check:has(#cutaway)').getBoundingClientRect().height,
+      btnH:Math.min(...[...document.querySelectorAll('#cutAxis button')].map(b=>b.getBoundingClientRect().height))
+    })""")
+    check(f'phone 390 Cutaway toggle, >=44px targets, zero overflow ({pst})',
+          pst['on'] and pst['chk'] and not pst['ctrlHid'] and 'cut=side' in pst['q'] and pst['chkH']>=44 and pst['btnH']>=44 and pst['wide']==0 and rows_fn(pp)==2)
+    pp.screenshot(path='shots/cutaway-phone-open.png')
+    with pp.expect_download(timeout=15000) as dl:pp.tap('#savePng')
+    pf_on='shots/cutaway-phone-on.png';dl.value.save_as(pf_on)
+    pdiff=png_diff_ratio(pf_off,pf_on)
+    check(f'phone 390 Save PNG includes Cutaway (diff={pdiff:.4f})',pdiff>0.02)
+    pp.tap('#closePanel');pp.wait_for_timeout(300)
+    pp.screenshot(path='shots/cutaway-phone-portrait.png')
+    pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(300)
+    pp.tap('#more');pp.wait_for_timeout(300)
+    pp.locator('#cutDepth').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    pl=pp.evaluate("""({
+      chkH:document.querySelector('label.check:has(#cutaway)').getBoundingClientRect().height,
+      btnH:Math.min(...[...document.querySelectorAll('#cutAxis button')].map(b=>b.getBoundingClientRect().height)),
+      wide:document.documentElement.scrollWidth-innerWidth
+    })""")
+    pp.screenshot(path='shots/cutaway-phone-landscape.png')
+    check(f'phone 844x390 landscape Cutaway >=36px targets, zero overflow, 1 footer row ({pl})',pl['chkH']>=36 and pl['btnH']>=36 and pl['wide']==0 and rows_fn(pp)==1)
+    check(f'zero page errors during cutaway suite ({errs})',len(errs)==0)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -1348,5 +1505,6 @@ with sync_playwright() as pw:
     if 'plates' in parts:plates(b)
     if 'wipe' in parts:wipe(b)
     if 'damage' in parts:damage(b)
+    if 'cutaway' in parts:cutaway(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

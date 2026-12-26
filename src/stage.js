@@ -23,8 +23,8 @@ export class Stage{
       uFire:{value:[0,1,2,3].map(()=>new T.Vector4())},uTime:{value:0},uEye:{value:new T.Vector3()},
       tShadow:{value:null},uShadow:{value:new T.Matrix4()},uShadowStep:{value:1/2048},
       tPanel:{value:plate},tCloud:{value:cloud},tMark:{value:mark},
-      uDetail:{value:1},uWave:{value:10},uSize:{value:1},uStressView:{value:0},uPlateGrid:{value:0},uPaint:{value:1},
-      uPower:{value:new Float32Array(40).fill(1)},
+      uDetail:{value:1},uWave:{value:10},uSize:{value:1},uStressView:{value:0},uPlateGrid:{value:0},uPaint:{value:1},uCut:{value:new T.Vector4()},
+      uPower:{value:new Float32Array(40).fill(1)},uGas:{value:new Float32Array(40)},
       tNode:{value:null},tCell:{value:null},tFixed:{value:null},
       uStreak:{value:.05},uPixel:{value:new T.Vector2()},uRight:{value:new T.Vector3()},uUp:{value:new T.Vector3()},
       tDepth:{value:null},uNearFar:{value:new T.Vector2(near,far)},uView:{value:new T.Vector2()},uRect:{value:new T.Vector4(0,0,1,1)},
@@ -164,14 +164,15 @@ export class Model{
       }
       fixed[i*12+3]=s.bay[i];
     }
-    this.fixed=tex(fixed,rows);this.power=new Float32Array(40).fill(1);
+    this.fixed=tex(fixed,rows);this.power=new Float32Array(40).fill(1);this.gas=new Float32Array(40);
     this.fires=[0,1,2,3].map(()=>new T.Vector4());
   }
   // Views share the geometry, so each picks its own open bays before drawing.
   show(stage){
     this.mesh.material=[stage.hullMaterial];this.shade.material=[stage.depthMaterial];
-    const {s,skin}=this,open=skin.bays,see=new Uint8Array(s.bays);
-    for(let b=0;b<s.bays;b++)if(open[b])for(let k=b-1;k<=b+1;k++)if(k>=0&&k<s.bays)see[k]=1;
+    const {s,skin}=this,open=skin.bays,see=new Uint8Array(s.bays),cut=stage.u.uCut.value;
+    if(cut.x!==0||cut.y!==0||cut.z!==0)see.fill(1);
+    else for(let b=0;b<s.bays;b++)if(open[b])for(let k=b-1;k<=b+1;k++)if(k>=0&&k<s.bays)see[k]=1;
     this.triangles=0;
     for(const g of [this.geometry.hull,this.geometry.shade]){
       const r=g.userData.range;g.clearGroups();
@@ -186,7 +187,7 @@ export class Model{
   }
   upload(){this.node.needsUpdate=true;this.cell.needsUpdate=true;}
   bind(u){
-    u.tNode.value=this.node;u.tCell.value=this.cell;u.tFixed.value=this.fixed;u.uPower.value=this.power;
+    u.tNode.value=this.node;u.tCell.value=this.cell;u.tFixed.value=this.fixed;u.uPower.value=this.power;u.uGas.value=this.gas;
     for(let i=0;i<4;i++)u.uFire.value[i].copy(this.fires[i]);
   }
   dispose(){this.node.dispose();this.cell.dispose();this.fixed.dispose();}

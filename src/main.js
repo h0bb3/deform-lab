@@ -26,12 +26,24 @@ const slider=(k,d)=>{const v=query.get(k);return v!==null&&v!==''&&Number.isFini
 const startTech=pick(query.get('tech'),techList,'live'),startCompare=query.has('with');
 let startOther=pick(query.get('with'),techList,startTech==='rigid'?'live':'rigid');
 if(startCompare&&startOther===startTech)startOther=startTech==='rigid'?'live':'rigid';
+const CUT_DEFAULT=55;
+function parseCut(raw){
+  if(raw===null||raw==='')return {cutaway:false,cutAxis:'side',cutDepth:CUT_DEFAULT};
+  const s=raw.trim().toLowerCase();
+  if(s==='0'||s==='false')return {cutaway:false,cutAxis:'side',cutDepth:CUT_DEFAULT};
+  if(s==='1'||s==='true')return {cutaway:true,cutAxis:'side',cutDepth:CUT_DEFAULT};
+  const m=/^(side|slice)(?:[-,:](-?\d+(?:\.\d+)?))?$/.exec(s);
+  if(!m)return {cutaway:false,cutAxis:'side',cutDepth:CUT_DEFAULT};
+  return {cutaway:true,cutAxis:m[1],cutDepth:m[2]!==undefined?Math.round(clamp(+m[2],0,100)):CUT_DEFAULT};
+}
+const startCut=parseCut(query.get('cut'));
 const state={
   scene:pick(query.get('scene'),Object.keys(scenarios),'reactor'),
   tech:startTech,
   other:startOther,compare:startCompare,wipe:query.has('wipe')&&!['0','false'].includes(query.get('wipe')),cut:50,
   size:slider('size',50),strength:slider('strength',50),ductility:slider('ductility',50),energy:slider('energy',50),speed:slider('speed',60),
-  pace:query.get('pace')==='real'?'real':'cinematic',stress:query.has('stress')&&!['0','false'].includes(query.get('stress')),plates:query.has('plates')&&!['0','false'].includes(query.get('plates')),quality:pick(query.get('detail'),['low','medium','high'],'auto'),
+  pace:query.get('pace')==='real'?'real':'cinematic',stress:query.has('stress')&&!['0','false'].includes(query.get('stress')),plates:query.has('plates')&&!['0','false'].includes(query.get('plates')),
+  ...startCut,quality:pick(query.get('detail'),['low','medium','high'],'auto'),
   t:-1.6,playing:true,
 };
 const rawAt=query.get('at');
@@ -100,6 +112,10 @@ class View{
     this.skinCost=performance.now()-a;
     if(now>this.seen)this.spawn(now);
     story.lights(now,model.fires,model.power);
+    if(run.p&&now>0){
+      const ramp=smooth(now,0,.06);
+      for(let b=0;b<this.s.bays&&b<40;b++)model.gas[b]=clamp(run.p[b]/4e6,0,1)*ramp;
+    }else model.gas.fill(0);
     model.upload();this.effects.flush();
     void def;
     return now;
@@ -231,6 +247,7 @@ function linkFor(includeTime=false){
   if(state.pace!=='cinematic')q.set('pace',state.pace);
   if(state.stress)q.set('stress','1');
   if(state.plates)q.set('plates','1');
+  if(state.cutaway)q.set('cut',state.cutDepth===CUT_DEFAULT?state.cutAxis:`${state.cutAxis}-${state.cutDepth}`);
   if(state.quality!=='auto')q.set('detail',state.quality);
   if(sourceMoved())q.set('at',def.source.map(v=>+v.toFixed(1)).join(','));
   if(includeTime){
@@ -383,10 +400,19 @@ function shadowRadius(){
   for(let i=0;i<box.N;i+=7){const d=Math.hypot(box.x[i*3]-k.x-go[0],box.x[i*3+1]-k.y-go[1],box.x[i*3+2]-k.z-go[2]);if(d>far)far=d;}
   return Math.min(far+40,1500);
 }
+function cutPlane(){
+  if(!state.cutaway)return [0,0,0,0];
+  return state.cutAxis==='slice'?[1,0,0,mix(560,-560,state.cutDepth/100)]:[0,0,1,mix(130,-120,state.cutDepth/100)];
+}
+function applyCut(){
+  const [x,y,z,w]=cutPlane();
+  stage.u.uCut.value.set(x,y,z,w);
+}
 function renderStill(){
   const k=orbit.target,far=shadowRadius();
   stage.u.uStressView.value=state.stress?1:0;
   stage.u.uPlateGrid.value=state.plates?1:0;
+  applyCut();
   stage.u.uDetail.value=clamp(metres()/1200,.35,5);
   stage.u.uStreak.value=.05;
   stepCamera(0,true);
@@ -535,8 +561,9 @@ function strikeAt(cx,cy){
   const mx=(X-v.rect[0])/v.rect[2]*2-1,my=(Y-v.rect[1])/v.rect[3]*2-1;
   let best=null,score=.004;
   // The nearest shell plate under the pointer, where it is now.
-  const X3=v.run.x,q=v.run.q;
+  const X3=v.run.x,q=v.run.q,[px,py,pz,pw]=cutPlane(),cutOn=state.cutaway;
   for(let i=0;i<v.s.Q;i++)if(v.s.kind[i]===0){
+    if(cutOn&&v.s.centre[i*3]*px+v.s.centre[i*3+1]*py+v.s.centre[i*3+2]*pz>pw)continue;
     p.set(0,0,0);for(let j=0;j<4;j++){const n=q[i*4+j]*3;p.x+=X3[n]/4;p.y+=X3[n+1]/4;p.z+=X3[n+2]/4;}const far=p.distanceTo(cam.position);p.project(cam);
     const d=(p.x-mx)**2*cam.aspect**2+(p.y-my)**2,k=d+far*1e-6;
     if(d<.004&&k<score){score=k;best=i;}
@@ -847,6 +874,7 @@ function draw(dt){
   const k=orbit.target,far=shadowRadius();
   stage.u.uStressView.value=state.stress?1:0;
   stage.u.uPlateGrid.value=state.plates?1:0;
+  applyCut();
   stage.u.uDetail.value=clamp(metres()/1200,.35,5);
   stage.u.uStreak.value=.05;
   const flash=Math.max(0,...views.filter(v=>!kept||v.run.t===t).map(v=>v.story.flash??0));
@@ -903,6 +931,9 @@ function sync(redraw=true){
   document.querySelectorAll('#techniques button').forEach(b=>b.setAttribute('aria-checked',b.dataset.tech===state.tech));
   document.querySelectorAll('#pace button').forEach(b=>b.setAttribute('aria-checked',b.dataset.pace===state.pace));
   $('compare').checked=state.compare;$('other').value=state.other;$('quality').value=state.quality;$('stress').checked=state.stress;$('plates').checked=state.plates;
+  $('cutaway').checked=state.cutaway;$('cutControls').hidden=!state.cutaway;
+  document.querySelectorAll('#cutAxis button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.axis===state.cutAxis)));
+  $('cutDepth').value=state.cutDepth;$('cutDepthOut').textContent=state.cutDepth+' %';
   $('compareMode').hidden=!state.compare;
   document.querySelectorAll('#compareMode button').forEach(b=>b.setAttribute('aria-checked',String((b.dataset.mode==='curtain')===state.wipe)));
   for(const k of ['size','strength','ductility','energy','speed'])$(k).value=state[k];
@@ -941,7 +972,7 @@ function wire(){
     b.onclick=()=>{if(state.compare&&k===state.other)state.other=state.tech;state.tech=k;restart();};$('techniques').append(b);
     $('other').add(new Option(t.name,k));
   }
-  for(const g of ['techniques','pace','compareMode','damageMetric'])$(g).addEventListener('keydown',e=>{
+  for(const g of ['techniques','pace','compareMode','damageMetric','cutAxis'])$(g).addEventListener('keydown',e=>{
     const d={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];if(!d)return;
     e.preventDefault();const l=[...$(g).querySelectorAll('button')],b=l[(l.indexOf(document.activeElement)+d+l.length)%l.length];b.focus();b.click();
   });
@@ -1065,6 +1096,9 @@ function wire(){
   for(const k of ['strength','ductility','energy'])$(k).oninput=e=>{state[k]=+e.target.value;sync();later();};
   $('stress').onchange=e=>{state.stress=e.target.checked;sync();};
   $('plates').onchange=e=>{state.plates=e.target.checked;sync();};
+  $('cutaway').onchange=e=>{state.cutaway=e.target.checked;sync();};
+  document.querySelectorAll('#cutAxis button').forEach(b=>b.onclick=()=>{if(state.cutAxis!==b.dataset.axis){state.cutAxis=b.dataset.axis;sync();}});
+  $('cutDepth').oninput=e=>{state.cutDepth=+e.target.value;sync();};
   $('quality').onchange=e=>{state.quality=e.target.value;choose();for(const k in costs)delete costs[k];restart();};
   document.querySelectorAll('#pace button').forEach(b=>b.onclick=()=>{state.pace=b.dataset.pace;sync();});
   const toggle=()=>{if(!state.playing&&state.t>=scenarios[state.scene].end-.01){restart();return;}state.playing=!state.playing;if(state.playing)clockDigits=1;if(goal!==null&&!kept){goal=null;$('note').hidden=true;}sync();};
@@ -1133,7 +1167,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,damageMetric:setDamageMetric,link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,damageMetric:setDamageMetric,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();

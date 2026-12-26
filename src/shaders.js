@@ -65,23 +65,26 @@ const place=`
 `;
 export const hullVertex=cage+`
 uniform mat4 viewMatrix,projectionMatrix;
-uniform float uPower[40];
-out vec3 vN,vT,vB,vP,vRest;out vec2 vUV,vST;out vec4 vMat,vS,vSeam;out float vRim,vPower;
+uniform float uPower[40],uGas[40];
+out vec3 vN,vT,vB,vP,vRest;out vec2 vUV,vST;out vec4 vMat,vS,vSeam;out float vRim,vPower,vGas;
 out vec2 vSlope;
 void main(){${place}
   vN=n;
   vT=M*(ends?vec3(0.,0.,1.):vec3(1.,0.,0.));
   vB=M*(ends?vec3(0.,1.,0.):flat_?vec3(0.,0.,1.):vec3(0.,1.,0.));
   vP=world;vRest=rest;vUV=uv;vST=st;vMat=mat;vS=vec4(strain,S.zw);vSeam=seam;vRim=edge<4?1.:rim;vSlope=b3.yz;
-  vPower=uPower[int(at(tFixed,id*3).w+.5)];
+  int bay=clamp(int(at(tFixed,id*3).w+.5),0,39);
+  vPower=uPower[bay];vGas=uGas[bay];
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
 export const depthVertex=cage+`
 uniform mat4 viewMatrix,projectionMatrix;
+out vec3 vRest;
 void main(){${place}
+  vRest=rest;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
-export const depthFragment=`precision highp float;out vec4 o;void main(){o=vec4(1.);}`;
+export const depthFragment=`precision highp float;uniform vec4 uCut;in vec3 vRest;out vec4 o;void main(){if(dot(uCut.xyz,uCut.xyz)>.5&&dot(vRest,uCut.xyz)>uCut.w)discard;o=vec4(1.);}`;
 
 export const light=`
 uniform highp sampler2DShadow tShadow;
@@ -129,10 +132,15 @@ precision highp float;precision highp int;
 uniform sampler2D tPanel,tCloud,tMark;
 uniform float uDetail,uWave,uTime,uStressView,uPlateGrid,uPaint;
 uniform vec3 uEye;
-in vec3 vN,vT,vB,vP,vRest;in vec2 vUV,vST;in vec4 vMat,vS,vSeam;in float vRim,vPower;in vec2 vSlope;
+uniform vec4 uCut;
+in vec3 vN,vT,vB,vP,vRest;in vec2 vUV,vST;in vec4 vMat,vS,vSeam;in float vRim,vPower,vGas;in vec2 vSlope;
 out vec4 o;
 ${light}
 void main(){
+  bool cutOn=dot(uCut.xyz,uCut.xyz)>.5;
+  float cutD=dot(vRest,uCut.xyz)-uCut.w;
+  float cutF=fwidth(cutD);
+  if(cutOn&&cutD>0.)discard;
   int type=int(vMat.x+.5);float ao=clamp(vMat.z/255.,0.,1.),rnd=vMat.w/255.;
   vec3 v=normalize(uEye-vP);
   vec3 N=normalize(vN),T=normalize(vT),B=normalize(vB);
@@ -208,6 +216,11 @@ void main(){
   // Torn edges come out white hot and cool only by radiating.
   float t=type==2?heat*(.55+.75*fine.r):heat*(smoothstep(.86,1.02,rim+(fine.r-.5)*.22)*.62+scorch*.12*fine.g);
   c+=ember(t)*.8+glow;
+  if(cutOn&&vGas>.005&&(type==1||type==3||type==4||type==7)){
+    float gp=pow(clamp(vGas,0.,1.),.65);
+    float swirl=.72+.36*texture(tCloud,vUV/140.+vec2(uTime*.08,-uTime*.05)).r;
+    c+=mix(vec3(.95,.24,.04),vec3(1.45,.58,.14),gp)*gp*swirl*.32;
+  }
   if(uStressView>.5){
     vec3 s=mix(vec3(.05,.06,.08),vec3(.1,.45,1.),smoothstep(.0008,.035,press));
     s=mix(s,vec3(1.,.36,.05),smoothstep(.0008,.035,pull));s=mix(s,vec3(1.,.95,.6),rim*step(.01,heat));
@@ -244,6 +257,11 @@ void main(){
       c=mix(c,vec3(.40,.84,1.),grid*.72);
       c=mix(c,vec3(2.2,.56,.05),tear*.92);
     }
+  }
+  if(cutOn&&cutF>1e-4){
+    float rimCut=1.-smoothstep(.35,1.75,-cutD/cutF);
+    vec3 cutCol=uStressView>.5?vec3(.92,.95,1.):vec3(.96,.72,.40);
+    c=mix(c,cutCol,rimCut*.55);
   }
   o=vec4(min(max(c,0.),vec3(60.)),1.);
 }`;
@@ -339,7 +357,7 @@ void main(){
     vec3 g=normalize(uRight*vQ.x+uUp*vQ.y+normalize(uEye-vP)*sqrt(max(0.,1.-r*r))+(n2-.5)*1.1);
     float back=pow(max(dot(normalize(vP-uEye),uSun),0.),6.);
     vec3 c=vec3(.74,.78,.84)*(uSunColor*(.05+.17*pow(max(dot(g,uSun)*.5+.5,0.),1.6)+back*.3)+uPlanetColor*.4);
-    for(int i=0;i<4;i++){vec3 l=uFire[i].xyz-vP;c+=vec3(1.,.42,.13)*uFire[i].w*.5/(1.+dot(l,l)/2600.);}
+    for(int i=0;i<4;i++){vec3 l=uFire[i].xyz-vP;c+=vec3(1.,.42,.13)*max(0.,uFire[i].w)*.5/(1.+dot(l,l)/2600.);}
     if(vI.z>1.5)c*=vec3(.16,.14,.13);
     float al=min(thin,.92);
     o=vec4(c*al,al);
