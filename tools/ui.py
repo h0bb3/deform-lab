@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe|damage|cutaway|materials ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe|damage|cutaway|materials|loop ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe','damage','cutaway','materials']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe','damage','cutaway','materials','loop']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -1602,6 +1602,147 @@ def materials(b):
           lm['matH']>=36 and lm['csvH']>=36 and lm['wide']==0 and rows_fn(pp)==1)
     check(f'zero page errors during materials suite ({errs})',len(errs)==0)
     pctx.close()
+def loop(b):
+    """Loop mode: toggle with 0 idle renders, seamless wrap at clip end (single, Baked, Curtain compare), URL sharing, Reset hull/tech/compare preservation, and responsive layouts."""
+    os.makedirs('shots',exist_ok=True)
+    rows_fn=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    hook="""()=>{if(window._loopHooked)return;window._loopHooked=true;window._lc={render:0,raf:0};
+      const R=lab.stage.render.bind(lab.stage);lab.stage.render=(...a)=>{window._lc.render++;return R(...a);};
+      const origRaf=window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame=cb=>{window._lc.raf++;return origRaf(cb);};}"""
+    errs=[]
+    # Desktop 1440x900
+    ctx=b.new_context(viewport={'width':1440,'height':900},permissions=['clipboard-read','clipboard-write'])
+    p=ctx.new_page();note(p,'loop-desk');p.on('pageerror',lambda e:errs.append(str(e)))
+    p.goto(url+'?scene=reactor&pace=real&speed=100&detail=low&t=14.4');p.wait_for_function('window.lab');settle(p)
+    p.wait_for_timeout(800);p.evaluate(hook)
+    # Default off + side-by-side layout next to Cutaway + 0 idle renders when toggling while paused.
+    init=p.evaluate("""(()=>{
+      const c=document.querySelector('label.check:has(#cutaway)').getBoundingClientRect();
+      const l=document.querySelector('label.check:has(#loop)').getBoundingClientRect();
+      return {on:lab.state.loop,chk:loop.checked,qs:location.search,sameRow:Math.abs(c.top-l.top)<2,noOverlap:c.right<=l.left+1,wide:document.documentElement.scrollWidth-innerWidth};
+    })()""")
+    check(f'desktop Loop off by default beside Cutaway, zero overflow ({init})',
+          not init['on'] and not init['chk'] and 'loop=' not in init['qs'] and init['sameRow'] and init['noOverlap'] and init['wide']==0)
+    # Playing to end with Loop OFF stops at def.end as before.
+    p.click('#play')
+    p.wait_for_function('!lab.state.playing',timeout=15000)
+    off_end=p.evaluate('({t:lab.state.t,end:lab.scenarios[lab.state.scene].end,play:lab.state.playing})')
+    check(f'Loop off stops at clip end ({off_end})',not off_end['play'] and off_end['t']>=off_end['end']-0.01)
+    # Wait for idle settle, then toggle Loop ON via checkbox & lab.loop() -> 0 idle WebGL renders!
+    p.wait_for_timeout(800);p.evaluate('window._lc.render=0')
+    p.locator('#loop').scroll_into_view_if_needed();p.wait_for_timeout(80)
+    p.check('#loop');p.wait_for_timeout(450)
+    t1=p.evaluate("({on:lab.state.loop,chk:loop.checked,qs:location.search,play:lab.state.playing,r:window._lc.render})")
+    api_off=p.evaluate("lab.loop(false)")
+    p.wait_for_timeout(150)
+    api_on=p.evaluate("lab.loop(true)")
+    p.wait_for_timeout(200)
+    r_idle=p.evaluate('window._lc.render')
+    check(f'toggling Loop while paused updates URL and stays at 0 idle renders ({t1}, r={r_idle})',
+          t1['on'] and t1['chk'] and 'loop=1' in t1['qs'] and not t1['play'] and t1['r']==0 and api_off is False and api_on is True and r_idle==0)
+    # Single view automatic loop wrap at def.end, preserving View instance (zero GPU re-alloc), camera, Cutaway, Alloy, Show strain/plates, single rAF!
+    p.goto(url+'?scene=reactor&pace=real&speed=100&detail=low&cut=side-45&stress=1&plates=1&strength=28&ductility=82&loop=1&t=14.4')
+    p.wait_for_function('window.lab');settle(p)
+    p.click('#angles button[data-angle=side]');p.wait_for_timeout(150)
+    p.evaluate("window._v0=lab.views[0];window._cam={yaw:lab.orbit.yaw,pitch:lab.orbit.pitch,dist:lab.orbit.dist,preset:lab.orbit.preset,angle:lab.orbit.angle};")
+    p.evaluate(hook)
+    p.click('#play')
+    # Wait for wrap back into negative pre-blast time (< 0), then advance past t > 0.3 on loop 2.
+    p.wait_for_function('lab.state.playing&&lab.state.t<0',timeout=15000)
+    p.wait_for_function('lab.state.playing&&lab.state.t>0.3',timeout=15000)
+    p.evaluate('window._lc.raf=0')
+    p.wait_for_timeout(400)
+    single=p.evaluate("""({
+      sameView:lab.views[0]===window._v0,play:lab.state.playing,t:lab.state.t,runT:lab.views[0].run.t,
+      replayed:Boolean(lab.views[0].run.replayed),
+      camSame:lab.orbit.yaw===window._cam.yaw&&lab.orbit.pitch===window._cam.pitch&&lab.orbit.dist===window._cam.dist&&lab.orbit.preset==='side'&&lab.orbit.angle==='side',
+      keep:lab.state.loop&&lab.state.cutaway&&lab.state.cutDepth===45&&lab.state.stress&&lab.state.plates&&lab.state.strength===28&&lab.state.ductility===82,
+      raf:window._lc.raf
+    })""")
+    check(f'single view wraps cleanly without reallocating View or losing camera/options ({single})',
+          single['sameView'] and single['play'] and single['t']>0.3 and abs(single['runT']-single['t'])<0.1
+          and single['replayed'] and single['camSame'] and single['keep'] and 1<=single['raf']<=45)
+    # Pause while looping -> settles to 0 idle renders!
+    p.click('#play');p.wait_for_timeout(1100);p.evaluate('window._lc.render=0');p.wait_for_timeout(600)
+    paused_r=p.evaluate('({play:lab.state.playing,r:window._lc.render,qs:location.search})')
+    check(f'pausing during Loop settles to 0 idle renders and syncs loop=1&t= ({paused_r})',
+          not paused_r['play'] and paused_r['r']==0 and 'loop=1' in paused_r['qs'] and 't=' in paused_r['qs'])
+    # Compare Curtain mode (Live vs Bent) + Cutaway + Show plates loops both views together without reallocating!
+    p.goto(url+'?scene=reactor&tech=live&with=bent&wipe=1&pace=real&speed=100&detail=low&cut=side&plates=1&loop=1&t=14.4')
+    p.wait_for_function('window.lab');settle(p)
+    p.evaluate("lab.cut(35);window._va=lab.views[0];window._vb=lab.views[1];")
+    p.click('#play')
+    p.wait_for_function('lab.state.playing&&lab.state.t<0',timeout=15000)
+    p.wait_for_function('lab.state.playing&&lab.state.t>0.3',timeout=15000)
+    cmp_res=p.evaluate("""({
+      sameViews:lab.views[0]===window._va&&lab.views[1]===window._vb,
+      play:lab.state.playing,t:lab.state.t,runs:lab.views.map(v=>v.run.t),
+      keep:lab.state.loop&&lab.state.compare&&lab.state.wipe&&lab.state.cut===35&&lab.state.cutaway&&lab.state.plates
+    })""")
+    check(f'Curtain compare view wraps both views cleanly in lockstep ({cmp_res})',
+          cmp_res['sameViews'] and cmp_res['play'] and cmp_res['t']>0.3
+          and abs(cmp_res['runs'][0]-cmp_res['runs'][1])<0.05 and cmp_res['keep'])
+    p.click('#play');p.wait_for_timeout(200)
+    p.locator('#loop').scroll_into_view_if_needed();p.wait_for_timeout(80)
+    p.screenshot(path='shots/loop-desk.png')
+    # Baked view loops without re-baking!
+    p.goto(url+'?scene=reactor&tech=baked&pace=real&speed=100&detail=low&loop=1&t=14.4')
+    p.wait_for_function('window.lab');settle(p)
+    p.evaluate("window._vbake=lab.views[0];")
+    p.click('#play')
+    p.wait_for_function('lab.state.playing&&lab.state.t<0',timeout=15000)
+    p.wait_for_function('lab.state.playing&&lab.state.t>0.2',timeout=15000)
+    bk=p.evaluate("({same:lab.views[0]===window._vbake,ready:lab.views[0].run.ready,noteHid:note.hidden,play:lab.state.playing})")
+    check(f'Baked view loops instantaneously without re-baking ({bk})',bk['same'] and bk['ready']==1 and bk['noteHid'] and bk['play'])
+    # URL sharing (?loop=1&t=...) + Reset hull + technique switch + Compare with all preserve Loop!
+    p.click('#play');p.wait_for_timeout(150);p.click('#share');p.wait_for_timeout(120)
+    clip=p.evaluate('navigator.clipboard.readText()')
+    p2=ctx.new_page();note(p2,'loop-reopen');p2.on('pageerror',lambda e:errs.append(str(e)))
+    p2.goto(clip);p2.wait_for_function('window.lab');settle(p2)
+    p2.wait_for_timeout(900);p2.evaluate(hook);p2.evaluate('window._lc.render=0');p2.wait_for_timeout(450)
+    re=p2.evaluate("({on:lab.state.loop,chk:loop.checked,play:lab.state.playing,r:window._lc.render,qs:location.search})")
+    check(f'reopened ?loop=1&t= link stays paused with Loop checked and 0 idle renders ({re})',
+          re['on'] and re['chk'] and not re['play'] and re['r']==0 and 'loop=1' in re['qs'])
+    slide(p2,'size',75);p2.wait_for_timeout(100);p2.click('#resetHull');p2.wait_for_timeout(150)
+    check('Reset hull preserves Loop',p2.evaluate('lab.state.loop&&loop.checked') and 'loop=1' in p2.evaluate('location.search'))
+    p2.click('#techniques button[data-tech=bent]');p2.wait_for_timeout(150)
+    check('Technique switch preserves Loop',p2.evaluate('lab.state.loop&&loop.checked') and 'loop=1' in p2.evaluate('location.search'))
+    p2.check('#compare');p2.wait_for_timeout(150)
+    check('Compare with preserves Loop',p2.evaluate('lab.state.loop&&loop.checked') and 'loop=1' in p2.evaluate('location.search'))
+    for badq in ('loop=0','loop=false'):
+        p2.goto(url+f'?{badq}&detail=low');p2.wait_for_function('window.lab');p2.wait_for_timeout(100)
+        check(f'?{badq} keeps Loop off',not p2.evaluate('lab.state.loop') and 'loop=' not in p2.evaluate('location.search'))
+    p2.close();p.close();ctx.close()
+    # Phone 390x844 portrait, 360x740, and 844x390 landscape
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True)
+    pp=pctx.new_page();note(pp,'loop-phone');pp.on('pageerror',lambda e:errs.append(str(e)))
+    pp.goto(url+'?scene=reactor&t=1.2&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.tap('#more');pp.wait_for_timeout(350)
+    pp.locator('#loop').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    pp.locator('label.check:has(#loop)').tap();pp.wait_for_timeout(150)
+    pm=pp.evaluate("""(()=>{
+      const c=document.querySelector('label.check:has(#cutaway)').getBoundingClientRect();
+      const l=document.querySelector('label.check:has(#loop)').getBoundingClientRect();
+      return {on:lab.state.loop,chk:loop.checked,qs:location.search,h:l.height,sameRow:Math.abs(c.top-l.top)<2,noOverlap:c.right<=l.left+1,wide:document.documentElement.scrollWidth-innerWidth};
+    })()""")
+    pp.screenshot(path='shots/loop-phone-portrait.png')
+    check(f'phone 390x844 Loop tap, >=44px target, aligned beside Cutaway, zero overflow ({pm})',
+          pm['on'] and pm['chk'] and 'loop=1' in pm['qs'] and pm['h']>=44 and pm['sameRow'] and pm['noOverlap'] and pm['wide']==0 and rows_fn(pp)==2)
+    pp.set_viewport_size({'width':360,'height':740});pp.wait_for_timeout(200)
+    check('phone 360x740 Loop zero overflow & 2 footer rows',pp.evaluate(wide)==0 and rows_fn(pp)==2)
+    pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(250)
+    pp.locator('#loop').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    pl=pp.evaluate("""(()=>{
+      const c=document.querySelector('label.check:has(#cutaway)').getBoundingClientRect();
+      const l=document.querySelector('label.check:has(#loop)').getBoundingClientRect();
+      return {h:l.height,sameRow:Math.abs(c.top-l.top)<2,noOverlap:c.right<=l.left+1,wide:document.documentElement.scrollWidth-innerWidth};
+    })()""")
+    pp.screenshot(path='shots/loop-phone-landscape.png')
+    check(f'phone 844x390 landscape Loop >=36px target, aligned beside Cutaway, zero overflow, 1 footer row ({pl})',
+          pl['h']>=36 and pl['sameRow'] and pl['noOverlap'] and pl['wide']==0 and rows_fn(pp)==1)
+    check(f'zero page errors during loop suite ({errs})',len(errs)==0)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -1657,5 +1798,6 @@ with sync_playwright() as pw:
     if 'damage' in parts:damage(b)
     if 'cutaway' in parts:cutaway(b)
     if 'materials' in parts:materials(b)
+    if 'loop' in parts:loop(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

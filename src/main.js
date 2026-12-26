@@ -44,13 +44,14 @@ function parseCut(raw){
   return {cutaway:true,cutAxis:m[1],cutDepth:m[2]!==undefined?Math.round(clamp(+m[2],0,100)):CUT_DEFAULT};
 }
 const startCut=parseCut(query.get('cut'));
+const flag=k=>query.has(k)&&!['0','false'].includes((query.get(k)??'').trim().toLowerCase());
 const state={
   scene:pick(query.get('scene'),Object.keys(scenarios),'reactor'),
   tech:startTech,
-  other:startOther,compare:startCompare,wipe:query.has('wipe')&&!['0','false'].includes(query.get('wipe')),cut:50,
+  other:startOther,compare:startCompare,wipe:flag('wipe'),cut:50,
   size:slider('size',50),strength:slider('strength',50),ductility:slider('ductility',50),energy:slider('energy',50),speed:slider('speed',60),
-  pace:query.get('pace')==='real'?'real':'cinematic',stress:query.has('stress')&&!['0','false'].includes(query.get('stress')),plates:query.has('plates')&&!['0','false'].includes(query.get('plates')),
-  ...startCut,quality:pick(query.get('detail'),['low','medium','high'],'auto'),
+  pace:query.get('pace')==='real'?'real':'cinematic',stress:flag('stress'),plates:flag('plates'),
+  ...startCut,loop:flag('loop'),quality:pick(query.get('detail'),['low','medium','high'],'auto'),
   t:-1.6,playing:true,
 };
 const rawAt=query.get('at');
@@ -110,7 +111,7 @@ class View{
     }
     this.centre=new Vector3((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
   }
-  reset(){this.effects.clear();this.skin.reset();this.shown=0;this.seen=-9;this.bayOpen.fill(0);}
+  reset(){this.effects.clear();this.skin.reset();this.shown=0;this.seen=-9;this.count=0;this.met=false;this.struck=false;this.joins=false;this.bayOpen.fill(0);}
   to(t,limit){
     const {run,skin,model,story,def}=this;
     run.to(t,limit);
@@ -266,6 +267,7 @@ function linkFor(includeTime=false){
   if(state.stress)q.set('stress','1');
   if(state.plates)q.set('plates','1');
   if(state.cutaway)q.set('cut',state.cutDepth===CUT_DEFAULT?state.cutAxis:`${state.cutAxis}-${state.cutDepth}`);
+  if(state.loop)q.set('loop','1');
   if(state.quality!=='auto')q.set('detail',state.quality);
   if(sourceMoved())q.set('at',def.source.map(v=>+v.toFixed(1)).join(','));
   if(includeTime){
@@ -326,6 +328,21 @@ function restart(at=null,digits=1){
     $('time').value=Math.round((at-def.pace[0][0])/(def.end-def.pace[0][0])*1000);
   }
   rebuild();sync();
+}
+function loopRestart(){
+  const def=scenarios[state.scene];
+  shake=0;clockDigits=1;goal=null;kept=false;
+  state.t=def.pace[0][0];state.playing=true;
+  for(const v of views)v.reset();
+  readout(state.t);
+}
+function setLoop(on){
+  if(typeof on==='boolean'&&on!==state.loop){
+    state.loop=on;
+    sync(false);
+    pushUrl(true);
+  }
+  return state.loop;
 }
 let pending=0;
 function later(){clearTimeout(pending);pending=setTimeout(()=>restart(),180);}
@@ -933,11 +950,14 @@ function draw(dt){
     stage.u.uTime.value=v.run.t;aim(t,v);
     const a=performance.now(),[,,sw,sh]=v.scissor??v.rect;
     if(sw>0&&sh>0){stage.begin(v.tech);stage.render(v,{focus:k.clone().add(new Vector3(...v.off)),radius:far,exposure});stage.end();}
-    tally(v.tech,{solve:v.run.cost,skin:v.skinCost,draw:performance.now()-a});
+    tally(v.tech,{...(v.tech==='live'&&v.run.replayed?{}:{solve:v.run.cost}),skin:v.skinCost,draw:performance.now()-a});
   }
   stage.poll((tech,ms)=>tally(tech,{gpu:ms}));
   if(landed){if(!state.playing)shake=0;meter();}
-  if(state.playing&&t>=def.end-.001){state.playing=false;meter();sync(false);}
+  if(state.playing&&goal===null&&!baking()&&t>=def.end-.001){
+    if(state.loop&&!test&&!measuring){meter();loopRestart();return;}
+    state.playing=false;meter();sync(false);
+  }
   if(!state.playing&&goal===null&&(state.pace!=='cinematic'||reducedMotion.matches))shake=0;
   readout(t);
 }
@@ -977,6 +997,7 @@ function sync(redraw=true){
   document.querySelectorAll('#pace button').forEach(b=>b.setAttribute('aria-checked',b.dataset.pace===state.pace));
   $('compare').checked=state.compare;$('other').value=state.other;$('quality').value=state.quality;$('stress').checked=state.stress;$('plates').checked=state.plates;
   $('cutaway').checked=state.cutaway;$('cutControls').hidden=!state.cutaway;
+  $('loop').checked=state.loop;
   document.querySelectorAll('#cutAxis button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.axis===state.cutAxis)));
   $('cutDepth').value=state.cutDepth;$('cutDepthOut').textContent=state.cutDepth+' %';
   $('compareMode').hidden=!state.compare;
@@ -1149,6 +1170,7 @@ function wire(){
   $('stress').onchange=e=>{state.stress=e.target.checked;sync();};
   $('plates').onchange=e=>{state.plates=e.target.checked;sync();};
   $('cutaway').onchange=e=>{state.cutaway=e.target.checked;sync();};
+  $('loop').onchange=e=>setLoop(e.target.checked);
   document.querySelectorAll('#cutAxis button').forEach(b=>b.onclick=()=>{if(state.cutAxis!==b.dataset.axis){state.cutAxis=b.dataset.axis;sync();}});
   $('cutDepth').oninput=e=>{state.cutDepth=+e.target.value;sync();};
   $('quality').onchange=e=>{state.quality=e.target.value;choose();for(const k in costs)delete costs[k];restart();};
@@ -1220,7 +1242,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,damageMetric:setDamageMetric,damageCsv,exportCsv,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,damageMetric:setDamageMetric,damageCsv,exportCsv,loop:setLoop,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();

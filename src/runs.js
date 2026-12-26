@@ -60,7 +60,8 @@ export class LiveRun{
     if(need>0)this.run(need);
     if(this.late)this.t=this.ticks*step;
     const now=Math.max(0,Math.min(want,this.t)),head=this.ticks*step;
-    if(now>=head-1e-6){
+    this.replayed=now<head-1e-6;
+    if(!this.replayed){
       const rest=Math.min(step,now-head),n=sim.N*3;
       for(let i=0;i<n;i++)this.x[i]=sim.x[i]+sim.v[i]*rest;
       this.q=sim.q;this.N=sim.N;this.heat.set(sim.heat.subarray(0,sim.N));if(this.p)this.p.set(this.gas.p);this.tears=sim.tears;
