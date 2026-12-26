@@ -1668,6 +1668,22 @@ def loop(b):
     paused_r=p.evaluate('({play:lab.state.playing,r:window._lc.render,qs:location.search})')
     check(f'pausing during Loop settles to 0 idle renders and syncs loop=1&t= ({paused_r})',
           not paused_r['play'] and paused_r['r']==0 and 'loop=1' in paused_r['qs'] and 't=' in paused_r['qs'])
+    # Cinematic pace resets untouched orbit.idle on wrap so Quarter framing stays centered on lap 2+, while dragged camera (orbit.held) stays put.
+    p.goto(url+'?scene=collision&pace=cinematic&speed=100&detail=low&loop=1&t=16.5')
+    p.wait_for_function('window.lab');settle(p)
+    p.evaluate('lab.orbit.idle=18;')
+    p.click('#play')
+    p.wait_for_function('lab.state.playing&&lab.state.t<0',timeout=15000)
+    cine=p.evaluate('({idle:lab.orbit.idle,held:lab.orbit.held,angle:lab.orbit.angle,t:lab.state.t})')
+    check(f'Cinematic loop resets untouched orbit.idle on wrap ({cine})',not cine['held'] and cine['angle']=='quarter' and cine['idle']<2 and cine['t']<0)
+    p.goto(url+'?scene=collision&pace=cinematic&speed=100&detail=low&loop=1&t=16.5')
+    p.wait_for_function('window.lab');settle(p)
+    p.mouse.move(500,400);p.mouse.down();p.mouse.move(580,370,steps=5);p.mouse.up();p.wait_for_timeout(100)
+    p.evaluate('window._dragged={yaw:lab.orbit.yaw,pitch:lab.orbit.pitch,idle:lab.orbit.idle,held:lab.orbit.held};')
+    p.click('#play')
+    p.wait_for_function('lab.state.playing&&lab.state.t<0',timeout=15000)
+    dragged=p.evaluate('({held:lab.orbit.held,same:lab.orbit.yaw===window._dragged.yaw&&lab.orbit.pitch===window._dragged.pitch&&lab.orbit.idle===window._dragged.idle})')
+    check(f'Cinematic loop preserves user-dragged camera across wrap ({dragged})',dragged['held'] and dragged['same'])
     # Compare Curtain mode (Live vs Bent) + Cutaway + Show plates loops both views together without reallocating!
     p.goto(url+'?scene=reactor&tech=live&with=bent&wipe=1&pace=real&speed=100&detail=low&cut=side&plates=1&loop=1&t=14.4')
     p.wait_for_function('window.lab');settle(p)

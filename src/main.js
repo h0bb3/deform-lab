@@ -332,6 +332,7 @@ function restart(at=null,digits=1){
 function loopRestart(){
   const def=scenarios[state.scene];
   shake=0;clockDigits=1;goal=null;kept=false;
+  if(!orbit.held)orbit.idle=0;
   state.t=def.pace[0][0];state.playing=true;
   for(const v of views)v.reset();
   readout(state.t);
