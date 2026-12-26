@@ -23,7 +23,7 @@ export class Stage{
       uFire:{value:[0,1,2,3].map(()=>new T.Vector4())},uTime:{value:0},uEye:{value:new T.Vector3()},
       tShadow:{value:null},uShadow:{value:new T.Matrix4()},uShadowStep:{value:1/2048},
       tPanel:{value:plate},tCloud:{value:cloud},tMark:{value:mark},
-      uDetail:{value:1},uWave:{value:10},uSize:{value:1},uStressView:{value:0},uPaint:{value:1},
+      uDetail:{value:1},uWave:{value:10},uSize:{value:1},uStressView:{value:0},uPlateGrid:{value:0},uPaint:{value:1},
       uPower:{value:new Float32Array(40).fill(1)},
       tNode:{value:null},tCell:{value:null},tFixed:{value:null},
       uStreak:{value:.05},uPixel:{value:new T.Vector2()},uRight:{value:new T.Vector3()},uUp:{value:new T.Vector3()},

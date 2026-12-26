@@ -31,7 +31,7 @@ const state={
   tech:startTech,
   other:startOther,compare:startCompare,
   size:slider('size',50),strength:slider('strength',50),ductility:slider('ductility',50),energy:slider('energy',50),speed:slider('speed',60),
-  pace:query.get('pace')==='real'?'real':'cinematic',stress:query.has('stress')&&!['0','false'].includes(query.get('stress')),quality:pick(query.get('detail'),['low','medium','high'],'auto'),
+  pace:query.get('pace')==='real'?'real':'cinematic',stress:query.has('stress')&&!['0','false'].includes(query.get('stress')),plates:query.has('plates')&&!['0','false'].includes(query.get('plates')),quality:pick(query.get('detail'),['low','medium','high'],'auto'),
   t:-1.6,playing:true,
 };
 const rawAt=query.get('at');
@@ -229,6 +229,7 @@ function linkFor(includeTime=false){
   if(state.speed!==60)q.set('speed',String(state.speed));
   if(state.pace!=='cinematic')q.set('pace',state.pace);
   if(state.stress)q.set('stress','1');
+  if(state.plates)q.set('plates','1');
   if(state.quality!=='auto')q.set('detail',state.quality);
   if(sourceMoved())q.set('at',def.source.map(v=>+v.toFixed(1)).join(','));
   if(includeTime){
@@ -341,6 +342,7 @@ function shadowRadius(){
 function renderStill(){
   const k=orbit.target,far=shadowRadius();
   stage.u.uStressView.value=state.stress?1:0;
+  stage.u.uPlateGrid.value=state.plates?1:0;
   stage.u.uDetail.value=clamp(metres()/1200,.35,5);
   stage.u.uStreak.value=.05;
   for(const v of views){
@@ -636,6 +638,7 @@ function draw(dt){
   state.t=t;
   const k=orbit.target,far=shadowRadius();
   stage.u.uStressView.value=state.stress?1:0;
+  stage.u.uPlateGrid.value=state.plates?1:0;
   stage.u.uDetail.value=clamp(metres()/1200,.35,5);
   stage.u.uStreak.value=.05;
   const flash=Math.max(0,...views.filter(v=>!kept||v.run.t===t).map(v=>v.story.flash??0));
@@ -690,7 +693,7 @@ function sync(redraw=true){
   document.querySelectorAll('#scenes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.scene===state.scene));
   document.querySelectorAll('#techniques button').forEach(b=>b.setAttribute('aria-checked',b.dataset.tech===state.tech));
   document.querySelectorAll('#pace button').forEach(b=>b.setAttribute('aria-checked',b.dataset.pace===state.pace));
-  $('compare').checked=state.compare;$('other').value=state.other;$('quality').value=state.quality;$('stress').checked=state.stress;
+  $('compare').checked=state.compare;$('other').value=state.other;$('quality').value=state.quality;$('stress').checked=state.stress;$('plates').checked=state.plates;
   for(const k of ['size','strength','ductility','energy','speed'])$(k).value=state[k];
   const p=params(),L=metres();
   $('sizeOut').textContent=L>=1000?(L/1000).toFixed(1)+' km':L+' m';
@@ -704,6 +707,8 @@ function sync(redraw=true){
   if(hullChanged())hullBtn.removeAttribute('aria-disabled');else hullBtn.setAttribute('aria-disabled','true');
   hullBtn.title=def.movable?'Reset hull sliders and strike point':'Reset hull sliders';
   $('legend').hidden=!state.stress;
+  $('plateLegend').hidden=!state.plates;
+  $('plateLegend').classList.toggle('strain',state.stress);
   $('play').classList.toggle('paused',!state.playing);$('play').setAttribute('aria-label',state.playing?'Pause':'Play');
   const st=fmtStep(STEP),ft=fmtStep(FINE_STEP);
   $('stepBack').setAttribute('aria-label',`Step back ${st}`);$('stepBack').title=`Step back ${st} (←, Shift+← for ${ft})`;
@@ -733,6 +738,7 @@ function wire(){
   for(const k of ['size','speed'])$(k).oninput=e=>{state[k]=+e.target.value;if(k==='speed'&&Math.abs(state.speed-60)<3)state.speed=60;sync();};
   for(const k of ['strength','ductility','energy'])$(k).oninput=e=>{state[k]=+e.target.value;sync();later();};
   $('stress').onchange=e=>{state.stress=e.target.checked;sync();};
+  $('plates').onchange=e=>{state.plates=e.target.checked;sync();};
   $('quality').onchange=e=>{state.quality=e.target.value;choose();for(const k in costs)delete costs[k];restart();};
   document.querySelectorAll('#pace button').forEach(b=>b.onclick=()=>{state.pace=b.dataset.pace;sync();});
   const toggle=()=>{if(!state.playing&&state.t>=scenarios[state.scene].end-.01){restart();return;}state.playing=!state.playing;if(state.playing)clockDigits=1;if(goal!==null&&!kept){goal=null;$('note').hidden=true;}sync();};

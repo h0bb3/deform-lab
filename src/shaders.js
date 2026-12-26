@@ -26,6 +26,7 @@ const place=`
   vec2 q=st;vec3 rest=position;
   int edge=int(mat.y+.5);
   float rim=0.;
+  vec4 seam=vec4(0.);
   bool open=any(greaterThan(ea,vec4(0.)))||any(greaterThan(eb,vec4(0.)));
   if(edge<4){
     vec2 w=edge==0?ea.xy:edge==1?ea.zw:edge==2?eb.xy:eb.zw;
@@ -34,13 +35,14 @@ const place=`
   if(open){
     vec3 U=at(tFixed,id*3+1).xyz,V=at(tFixed,id*3+2).xyz,O=at(tFixed,id*3).xyz;
     float a0=mix(ea.x,ea.y,st.x),a1=mix(ea.z,ea.w,st.y),a2=mix(eb.y,eb.x,st.x),a3=mix(eb.w,eb.z,st.y);
+    seam=vec4(a0,a1,a2,a3);
     float i0=a0*max(0.,jag(O+U*st.x)),i2=a2*max(0.,-jag(O+V+U*st.x));
     float i3=a3*max(0.,jag(O+V*st.y)),i1=a1*max(0.,-jag(O+U+V*st.y));
     q=vec2(i3+st.x*(1.-(i1+i3)),i0+st.y*(1.-(i0+i2)));
     q=mix(st,q,.52);
     rest+=(q.x-st.x)*U+(q.y-st.y)*V;
     vec4 near=1.-vec4(st.y,1.-st.x,1.-st.y,st.x);
-    vec4 r=vec4(a0,a1,a2,a3)*near*near;
+    vec4 r=seam*near*near;
     rim=max(max(r.x,r.y),max(r.z,r.w));
   }
   vec2 h=q*q*(3.-2.*q);
@@ -64,13 +66,13 @@ const place=`
 export const hullVertex=cage+`
 uniform mat4 viewMatrix,projectionMatrix;
 uniform float uPower[40];
-out vec3 vN,vT,vB,vP,vRest;out vec2 vUV;out vec4 vMat;out vec4 vS;out float vRim,vPower;
+out vec3 vN,vT,vB,vP,vRest;out vec2 vUV,vST;out vec4 vMat,vS,vSeam;out float vRim,vPower;
 out vec2 vSlope;
 void main(){${place}
   vN=n;
   vT=M*(ends?vec3(0.,0.,1.):vec3(1.,0.,0.));
   vB=M*(ends?vec3(0.,1.,0.):flat_?vec3(0.,0.,1.):vec3(0.,1.,0.));
-  vP=world;vRest=rest;vUV=uv;vMat=mat;vS=vec4(strain,S.zw);vRim=edge<4?1.:rim;vSlope=b3.yz;
+  vP=world;vRest=rest;vUV=uv;vST=st;vMat=mat;vS=vec4(strain,S.zw);vSeam=seam;vRim=edge<4?1.:rim;vSlope=b3.yz;
   vPower=uPower[int(at(tFixed,id*3).w+.5)];
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
@@ -125,9 +127,9 @@ vec3 surface(vec3 p,vec3 n,vec3 v,vec3 albedo,float rough,float metal,float ao,f
 export const hullFragment=`
 precision highp float;precision highp int;
 uniform sampler2D tPanel,tCloud,tMark;
-uniform float uDetail,uWave,uTime,uStressView,uPaint;
+uniform float uDetail,uWave,uTime,uStressView,uPlateGrid,uPaint;
 uniform vec3 uEye;
-in vec3 vN,vT,vB,vP,vRest;in vec2 vUV;in vec4 vMat;in vec4 vS;in float vRim,vPower;in vec2 vSlope;
+in vec3 vN,vT,vB,vP,vRest;in vec2 vUV,vST;in vec4 vMat,vS,vSeam;in float vRim,vPower;in vec2 vSlope;
 out vec4 o;
 ${light}
 void main(){
@@ -210,6 +212,36 @@ void main(){
     vec3 s=mix(vec3(.05,.06,.08),vec3(.1,.45,1.),smoothstep(.0008,.035,press));
     s=mix(s,vec3(1.,.36,.05),smoothstep(.0008,.035,pull));s=mix(s,vec3(1.,.95,.6),rim*step(.01,heat));
     c=s*(.25+.75*max(dot(normalize(vN),normalize(uSun+v)),0.));
+  }
+  if(uPlateGrid>.5&&type<=4){
+    vec2 fw=fwidth(vST);
+    vec4 d=vec4(
+      fw.y>1e-5?vST.y/fw.y:1e4,
+      fw.x>1e-5?(1.-vST.x)/fw.x:1e4,
+      fw.y>1e-5?(1.-vST.y)/fw.y:1e4,
+      fw.x>1e-5?vST.x/fw.x:1e4
+    );
+    vec2 fade=clamp(1.-fw*1.2,.25,1.);
+    vec4 f4=vec4(fade.y,fade.x,fade.y,fade.x);
+    vec4 baseLine=(1.-smoothstep(.15,1.15,d))*f4;
+    vec4 openW=smoothstep(.005,.22,vSeam);
+    vec4 tearLine=(1.-smoothstep(.35,2.2,d))*openW;
+    float grid=max(max(baseLine.x,baseLine.y),max(baseLine.z,baseLine.w));
+    float tear=max(max(tearLine.x,tearLine.y),max(tearLine.z,tearLine.w));
+    if(type==2){
+      int e=int(vMat.y+.5);
+      float eo=e==0?vSeam.x:e==1?vSeam.y:e==2?vSeam.z:vSeam.w;
+      tear=max(tear,smoothstep(.005,.22,eo)*.85);
+    }
+    if(uStressView>.5){
+      c=mix(c,vec3(.88,.93,.98),grid*.44);
+      c=mix(c,vec3(2.1,1.98,1.05),tear*.92);
+    }else{
+      float lum=dot(c,vec3(.2126,.7152,.0722));
+      vec3 gridCol=mix(vec3(.38,.82,1.),vec3(.06,.14,.22),smoothstep(.65,1.05,lum));
+      c=mix(c,gridCol,grid*.55);
+      c=mix(c,vec3(1.95,.54,.07),tear*.9);
+    }
   }
   o=vec4(min(max(c,0.),vec3(60.)),1.);
 }`;

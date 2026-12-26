@@ -4,7 +4,7 @@ from pathlib import Path
 import argparse
 a=argparse.ArgumentParser()
 for k,d in dict(scene='reactor',tech='live',other='',times='0.4,1.5,4,9',size='1440x810',label='',detail='high',url='http://127.0.0.1:8788/',yaw='',pitch='',dist='',target='',set='').items():a.add_argument('--'+k,default=d)
-a.add_argument('--plain',action='store_true');a.add_argument('--stress',action='store_true')
+a.add_argument('--plain',action='store_true');a.add_argument('--stress',action='store_true');a.add_argument('--plates',action='store_true')
 import sys;o=a.parse_args([x for x in sys.argv[1:]]);out=Path('shots');out.mkdir(exist_ok=True)
 w,h=map(int,o.size.split('x'))
 with sync_playwright() as pw:
@@ -16,6 +16,7 @@ with sync_playwright() as pw:
     p.wait_for_function("window.lab||!document.querySelector('#note').hidden",timeout=60000)
     if o.plain:p.evaluate("document.body.classList.add('plain');dispatchEvent(new Event('resize'))")
     if o.stress:p.evaluate("lab.state.stress=true")
+    if o.plates:p.evaluate("lab.state.plates=true")
     if o.set:p.evaluate("s=>{Object.assign(lab.state,JSON.parse(s));lab.rebuild()}",o.set)
     for k in('yaw','pitch','dist'):
         if getattr(o,k):p.evaluate("([k,v])=>{lab.orbit[k]=v}",[k,float(getattr(o,k))])

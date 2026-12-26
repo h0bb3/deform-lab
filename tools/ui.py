@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -793,6 +793,108 @@ def cam(b):
     rows_l=len({round(c/16) for c in pp.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
     check(f'phone 844x390 landscape angles >=36px, zero overflow, 1 footer row ({pl}, rows={rows_l})',pl['minH']>=36 and pl['wide']==0 and rows_l==1)
     pctx.close()
+def png_diff_ratio(path_a,path_b):
+    wa,ha,ba,ra=read_png(path_a);wb,hb,bb,rb=read_png(path_b)
+    if (wa,ha)!=(wb,hb):return 1.0
+    changed=total=0
+    for y in range(0,ha,max(1,ha//180)):
+        a=ra[y];b=rb[y]
+        for x in range(0,wa,max(1,wa//240)):
+            ia=x*ba;ib=x*bb;total+=1
+            if max(abs(a[ia]-b[ib]),abs(a[ia+1]-b[ib+1]),abs(a[ia+2]-b[ib+2]))>18:changed+=1
+    return changed/max(1,total)
+def plates(b):
+    """Show plates overlay: desktop & mobile toggles, idle wake, Show strain combo, Compare with, shared ?plates=1 link, Reset hull preservation, and Save PNG."""
+    os.makedirs('shots',exist_ok=True)
+    rows_fn=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    ctx=b.new_context(viewport={'width':1440,'height':900},permissions=['clipboard-read','clipboard-write'],accept_downloads=True)
+    p=ctx.new_page();note(p,'plates-desk')
+    p.goto(url+'?scene=reactor&t=2.5&detail=low');p.wait_for_function('window.lab');settle(p)
+    p.wait_for_timeout(1100)
+    p.locator('#plates').scroll_into_view_if_needed();p.wait_for_timeout(100)
+    p.evaluate("""(()=>{
+      window.__plRenders=0;
+      const orig=lab.stage.render.bind(lab.stage);
+      lab.stage.render=function(...a){window.__plRenders++;return orig(...a);};
+    })()""")
+    init=p.evaluate("({st:lab.state.plates,chk:plates.checked,u:lab.stage.u.uPlateGrid.value,leg:plateLegend.hidden,q:location.search,wide:document.documentElement.scrollWidth-innerWidth})")
+    check(f'desktop default Show plates off and URL clean ({init})',not init['st'] and not init['chk'] and init['u']==0 and init['leg'] and 'plates=' not in init['q'] and init['wide']==0)
+    # Save PNG with plates off as baseline for exact pixel comparison.
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_off='shots/plates-desk-png-off.png';dl.value.save_as(f_off)
+    # Toggle Show plates on while paused & settled -> wakes render, updates uniform/URL/legend, and settles back to 0 renders.
+    t0=p.evaluate('lab.state.t')
+    p.evaluate('window.__plRenders=0')
+    p.check('#plates');p.wait_for_timeout(180)
+    on_st=p.evaluate("({st:lab.state.plates,chk:plates.checked,u:lab.stage.u.uPlateGrid.value,leg:plateLegend.hidden,strain:plateLegend.classList.contains('strain'),q:location.search,t:lab.state.t,play:lab.state.playing,renders:window.__plRenders})")
+    p.evaluate('window.__plRenders=0');p.wait_for_timeout(600)
+    settled=p.evaluate('window.__plRenders')
+    check(f'desktop paused Show plates on wakes ({on_st["renders"]}), settles ({settled}), syncs URL/legend',
+          on_st['st'] and on_st['chk'] and on_st['u']==1 and not on_st['leg'] and not on_st['strain']
+          and 'plates=1' in on_st['q'] and abs(on_st['t']-t0)<1e-6 and not on_st['play'] and on_st['renders']>=1 and settled==0)
+    p.screenshot(path='shots/plates-desk-on.png')
+    # Save PNG with plates on -> must visually differ from baseline off PNG on the exact same moment.
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_on='shots/plates-desk-png-on.png';dl.value.save_as(f_on)
+    w_on,h_on,b_on,r_on=read_png(f_on);diff_on=png_diff_ratio(f_off,f_on)
+    check(f'desktop Save PNG includes plate grid (diff={diff_on:.4f}, {w_on}x{h_on})',png_nonblank(w_on,h_on,b_on,r_on) and diff_on>0.01)
+    # Combine with Show strain -> plateLegend picks up strain styling and both stay active.
+    p.check('#stress');p.wait_for_timeout(200)
+    both=p.evaluate("({stress:lab.state.stress,plates:lab.state.plates,uS:lab.stage.u.uStressView.value,uP:lab.stage.u.uPlateGrid.value,legS:legend.hidden,legP:plateLegend.hidden,cls:plateLegend.classList.contains('strain'),q:location.search})")
+    check(f'Show plates + Show strain both active ({both})',both['stress'] and both['plates'] and both['uS']==1 and both['uP']==1 and not both['legS'] and not both['legP'] and both['cls'] and 'stress=1' in both['q'] and 'plates=1' in both['q'])
+    p.screenshot(path='shots/plates-desk-both.png')
+    p.uncheck('#stress');p.wait_for_timeout(150)
+    # Compare with preserves Show plates across both panes and Save PNG captures both panes with plate lines.
+    p.locator('#compare').set_checked(True);p.select_option('#other','bent');settle(p)
+    cmp_st=p.evaluate("({plates:lab.state.plates,u:lab.stage.u.uPlateGrid.value,tech:lab.views.map(v=>v.tech),t:lab.state.t,runs:lab.views.map(v=>v.run.t),play:lab.state.playing,q:location.search})")
+    check(f'Compare with preserves Show plates at paused moment ({cmp_st})',cmp_st['plates'] and cmp_st['u']==1 and cmp_st['tech']==['live','bent'] and not cmp_st['play'] and all(abs(r-t0)<1e-6 for r in [cmp_st['t'],*cmp_st['runs']]) and 'plates=1' in cmp_st['q'])
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_cmp_on='shots/plates-desk-cmp-on.png';dl.value.save_as(f_cmp_on)
+    p.uncheck('#plates');p.wait_for_timeout(150)
+    check('toggling Show plates off removes plates=1 from URL',not p.evaluate('lab.state.plates') and 'plates=' not in p.evaluate('location.search') and p.evaluate('plateLegend.hidden'))
+    with p.expect_download(timeout=15000) as dl:p.click('#savePng')
+    f_cmp_off='shots/plates-desk-cmp-off.png';dl.value.save_as(f_cmp_off)
+    diff_cmp=png_diff_ratio(f_cmp_off,f_cmp_on)
+    check(f'Compare with Save PNG reflects Show plates (diff={diff_cmp:.4f})',diff_cmp>0.01)
+    # Copy link with plates=1 and reopen in a fresh page -> lands paused at exact moment with Show plates enabled.
+    p.check('#plates');p.wait_for_timeout(150)
+    p.click('#share');p.wait_for_timeout(120)
+    clip=p.evaluate('navigator.clipboard.readText()')
+    check('Copy link carries plates=1', 'plates=1' in clip and 'with=bent' in clip)
+    p2=ctx.new_page();note(p2,'plates-link');p2.goto(clip);p2.wait_for_function('window.lab');settle(p2)
+    re=p2.evaluate("({plates:lab.state.plates,chk:plates.checked,u:lab.stage.u.uPlateGrid.value,leg:plateLegend.hidden,tech:lab.views.map(v=>v.tech),t:lab.state.t,runs:lab.views.map(v=>v.run.t),play:lab.state.playing})")
+    check(f'reopened ?plates=1 link restores Show plates paused ({re})',re['plates'] and re['chk'] and re['u']==1 and not re['leg'] and re['tech']==['live','bent'] and not re['play'] and all(abs(r-t0)<1e-6 for r in [re['t'],*re['runs']]))
+    # Reset hull preserves Show plates; ?plates=0 / ?plates=false stay off.
+    slide(p2,'size',75);p2.wait_for_timeout(120);p2.click('#resetHull');p2.wait_for_timeout(200)
+    check('Reset hull keeps Show plates active',p2.evaluate('lab.state.plates&&plates.checked') and 'plates=1' in p2.evaluate('location.search'))
+    p2.goto(url+'?plates=0&detail=low');p2.wait_for_function('window.lab');p2.wait_for_timeout(150)
+    check('?plates=0 keeps Show plates off',not p2.evaluate('lab.state.plates') and 'plates=' not in p2.evaluate('location.search'))
+    p2.close();ctx.close()
+    # Phone 390x844 portrait and 844x390 landscape: open Controls drawer, toggle Show plates, verify touch target >= 44/36, Save PNG, zero overflow.
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True,accept_downloads=True)
+    pp=pctx.new_page();note(pp,'plates-phone')
+    pp.goto(url+'?scene=strike&tech=live&with=bent&t=3.0&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.tap('#more');pp.wait_for_timeout(350)
+    pp.locator('#plates').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    with pp.expect_download(timeout=15000) as dl:pp.tap('#savePng')
+    pf_off='shots/plates-phone-off.png';dl.value.save_as(pf_off)
+    pp.locator('label.check:has(#plates)').tap();pp.wait_for_timeout(200)
+    pst=pp.evaluate("""({
+      plates:lab.state.plates,chk:plates.checked,u:lab.stage.u.uPlateGrid.value,leg:plateLegend.hidden,
+      q:location.search,wide:document.documentElement.scrollWidth-innerWidth,
+      h:document.querySelector('label.check:has(#plates)').getBoundingClientRect().height
+    })""")
+    check(f'phone 390 Show plates toggle, >=44px target, zero overflow ({pst})',pst['plates'] and pst['chk'] and pst['u']==1 and not pst['leg'] and 'plates=1' in pst['q'] and pst['h']>=44 and pst['wide']==0 and rows_fn(pp)==2)
+    pp.screenshot(path='shots/plates-phone-portrait.png')
+    with pp.expect_download(timeout=15000) as dl:pp.tap('#savePng')
+    pf_on='shots/plates-phone-on.png';dl.value.save_as(pf_on)
+    pdiff=png_diff_ratio(pf_off,pf_on)
+    check(f'phone 390 Save PNG includes Show plates (diff={pdiff:.4f})',pdiff>0.01)
+    pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(300)
+    pp.locator('#plates').scroll_into_view_if_needed();pp.wait_for_timeout(120)
+    pl=pp.evaluate("({h:document.querySelector('label.check:has(#plates)').getBoundingClientRect().height,wide:document.documentElement.scrollWidth-innerWidth})")
+    check(f'phone 844x390 landscape Show plates >=36px, zero overflow, 1 footer row ({pl})',pl['h']>=36 and pl['wide']==0 and rows_fn(pp)==1)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -843,5 +945,6 @@ with sync_playwright() as pw:
     if 'panel' in parts:panel(b)
     if 'png' in parts:png(b)
     if 'cam' in parts:cam(b)
+    if 'plates' in parts:plates(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)
