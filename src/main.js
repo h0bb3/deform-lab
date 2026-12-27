@@ -586,7 +586,10 @@ function clearAngle(){
 function setOrbit(on){
   if(typeof on==='boolean'&&on!==state.orbitAuto){
     state.orbitAuto=$('orbit').checked=on;
-    if(on){clearAngle();wake();}
+    if(on){
+      orbit.turnFrom=orbit.turnScale;orbit.turnTime=0;
+      clearAngle();wake();
+    }
     pushUrl(true);
   }
   return state.orbitAuto;
@@ -599,7 +602,7 @@ function setAngle(name='quarter'){
   // Keep the writable lab.orbit.yaw, .target and .raw API for still scripts.
   orbit=Object.assign(on=>setOrbit(on),{
     yaw:spec.yaw,pitch:spec.pitch,dist:spec.dist,target,held:false,push:0,idle:0,
-    turnTime:0,turnScale:1,preset,angle:state.orbitAuto?null:preset,
+    turnTime:0,turnFrom:1,turnScale:1,manualFraming:false,preset,angle:state.orbitAuto?null:preset,
   });
   syncAngles();
   wake();
@@ -635,8 +638,15 @@ view.addEventListener('pointermove',e=>{
   clearAngle();
   wake();
 });
-function pan(dx,dy){const k=orbit.dist/innerHeight*.7;orbit.target.addScaledVector(stage.u.uRight.value,-dx*k).addScaledVector(stage.u.uUp.value,dy*k);}
-function onWheel(e){e.preventDefault();setOrbit(false);orbit.held=true;orbit.dist=clamp(orbit.dist*Math.exp(e.deltaY*.001),130,9000);clearAngle();wake();}
+function pan(dx,dy){
+  orbit.manualFraming=true;
+  const k=orbit.dist/innerHeight*.7;
+  orbit.target.addScaledVector(stage.u.uRight.value,-dx*k).addScaledVector(stage.u.uUp.value,dy*k);
+}
+function onWheel(e){
+  e.preventDefault();setOrbit(false);orbit.held=true;orbit.manualFraming=true;
+  orbit.dist=clamp(orbit.dist*Math.exp(e.deltaY*.001),130,9000);clearAngle();wake();
+}
 view.addEventListener('contextmenu',e=>e.preventDefault());
 view.addEventListener('wheel',onWheel,{passive:false});
 
@@ -684,10 +694,11 @@ function aim(t,v){
   const apart=o.held?o.apart??1:o.apart=clamp(Math.max(...views.map(v=>v.spread())),1,1.5);
   const yaw=o.yaw+drift,pitch=o.pitch,d=raw?o.dist:o.dist*close*base.base.scale*apart;
   cam.position.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
-  // Ease out of the preset. A grab freezes the current framing for manual zoom.
-  if(o.turnTime&&!o.held&&!raw){
+  // A grab freezes the framing. Resume fitting after a turn by hand, but
+  // preserve a deliberate close-up or pan until the next camera preset.
+  if(o.turnTime&&!raw&&!o.manualFraming&&(!o.held||state.orbitAuto)){
     const min=turnDistance(base.points,o.target.clone().add(base.base.shift),cam.position,cam.fov,base.rect[2]/base.rect[3]);
-    o.turnScale=mix(1,Math.max(1,min/d),smooth(o.turnTime,0,.6));
+    o.turnScale=mix(o.turnFrom,Math.max(1,min/d),smooth(o.turnTime,0,.6));
   }
   cam.position.multiplyScalar(raw?d:d*o.turnScale).add(o.target);
   const at=o.target.clone();
@@ -1257,7 +1268,7 @@ function wire(){
     }
     const k=e.key.toLowerCase();
     const editing=e.target.matches('input,select,textarea')||e.target.isContentEditable;
-    if(k==='o'&&!e.repeat&&(!editing||e.target===$('orbit')))setOrbit(!state.orbitAuto);
+    if(k==='o'&&!e.repeat&&(!editing||e.target.matches('input[type=checkbox]')))setOrbit(!state.orbitAuto);
     if(editing)return;
     if(e.key===' '){if(e.target.matches('button'))return;e.preventDefault();toggle();}
     if(k==='r')restart();

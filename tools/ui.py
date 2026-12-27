@@ -857,6 +857,13 @@ def orbit(b):
         check(f'{w} settled rotation reuses the posed hull',p.evaluate('poses===0'))
         p.keyboard.press('o')
         quiet('O stops without leaving a render loop')
+        act('#cutaway')
+        if mobile:p.focus('#cutaway')
+        p.keyboard.press('o')
+        moving('O works immediately after clicking Cutaway')
+        p.keyboard.press('Space')
+        check(f'{w} Space toggles only the focused checkbox',p.evaluate('lab.state.cutaway&&lab.orbit()&&!lab.state.playing'))
+        act('#angles [data-angle=bow]')
         p.focus('#speed');p.keyboard.press('o')
         check(f'{w} O leaves other inputs alone',p.evaluate(off))
         if mobile:act('#closePanel')
@@ -875,8 +882,24 @@ def orbit(b):
             check('mouse grab stops before the first move',p.evaluate(off))
             p.mouse.move(420,400,steps=4);p.mouse.up()
         quiet('manual drag stops rotation')
-        check(f'{w} callable camera API works after a drag',p.evaluate('lab.orbit(true)'))
-        moving('resumes after drag')
+        p.keyboard.press('o');moving('resumes after drag')
+        # Advance only the camera by a quarter turn from the hand-adjusted Bow.
+        check(f'{w} broadside fits after Bow, drag and O',p.evaluate("""()=>{
+          lab.draw(7.5);
+          const v=lab.views[0],go=v.drift(),cam=lab.stage.camera;
+          return lab.orbit.preset==='bow'&&v.points.every(q=>{
+            const p=q.clone();p.x+=go[0];p.y+=go[1];p.z+=go[2];p.project(cam);
+            return Math.abs(p.x)<.94&&Math.abs(p.y)<.82;
+          });
+        }"""))
+        p.screenshot(path=f'shots/orbit-{w}-bow-drag.png',scale='css')
+        p.locator('#view').dispatch_event('wheel',{'deltaY':-240})
+        quiet('wheel zoom stops the turn')
+        check(f'{w} restarting preserves deliberate zoom',p.evaluate("""()=>{
+          const o=lab.orbit,d=o.dist,scale=o.turnScale;
+          o(true);lab.draw(7.5);
+          return o()&&o.dist===d&&o.turnScale===scale;
+        }"""))
         controls();act('#angles [data-angle=side]')
         quiet('preset stops rotation')
         check(f'{w} Side stays selected',p.evaluate("lab.orbit.angle==='side'&&lab.orbit.yaw===0"))
