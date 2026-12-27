@@ -108,7 +108,10 @@ export function inspectPlate(view,plate,metresLen=1200){
   const cz=(x[n0*3+2]+x[n1*3+2]+x[n2*3+2]+x[n3*3+2])*.25;
   const hitAt=def.hulls.length>1&&(run.sim?.hitAt??run.hitAt);
   const hitTime=run.sim?.firstHit??run.contact??Infinity;
-  const origin=hitAt&&t>=hitTime?hitAt:def.source;
+  // After a salvo, the round that landed closest on the whole hull.
+  const from=h=>Math.hypot(...[0,1,2].map(m=>s.centre[plate*3+m]-h.at[m]));
+  const near=def.hits?.reduce((a,b)=>from(b)<from(a)?b:a).at;
+  const origin=near??(hitAt&&t>=hitTime?hitAt:def.source);
   const distance=Math.hypot(cx-origin[0],cy-origin[1],cz-origin[2])*(metresLen/1200);
   const distLabel=run.well?'From well':def.short==='Blast'?'From blast':def.short==='Twist'?'From source':'From impact';
 

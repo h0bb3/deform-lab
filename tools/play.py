@@ -4,7 +4,7 @@ import sys
 bad=0
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
-    for scene in [a for a in sys.argv[1:] if a[0]!="-"] or ['reactor','strike','twist','collision','well']:
+    for scene in [a for a in sys.argv[1:] if a[0]!="-"] or ['reactor','strike','twist','collision','well','salvo']:
         p=b.new_page(viewport={'width':1200,'height':675});errors=[]
         p.on('pageerror',lambda e:errors.append(str(e)));p.goto(f'http://127.0.0.1:8788/?scene={scene}&detail={"high" if "--high" in sys.argv else "low"}&pace={"cinematic" if "--high" in sys.argv else "real"}');p.wait_for_function('window.lab')
         try:p.wait_for_function("!lab.state.playing",timeout=100000)

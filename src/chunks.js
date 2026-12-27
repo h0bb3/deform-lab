@@ -25,8 +25,9 @@ export class ChunkRun{
         const band=y>24?3:z<-36?1:z>36?2:0;
         // Fold small neighbours together, about ten pieces for each hull.
         // Bent hulls that fold or twist only come apart where the load is.
-        const whole=bent&&def.glide&&def.short!=='Blast',hot=whole?cuts.filter(v=>def.source[0]>v).length+(def.short==='Twist'?1:0):-1;
-        const key=whole?(c===hot?c*4+band:c*4):c===0?(band===3?1:0):c===4?(band===2?18:17):c===2?c*4+band:c*4+(band===3?3:band===1?1:0);
+        const whole=bent&&def.glide&&def.short!=='Blast',column=x=>cuts.filter(v=>x>v).length;
+        const hot=!whole?[]:def.hits?def.hits.map(h=>column(h.at[0])):[column(def.source[0])+(def.short==='Twist'?1:0)];
+        const key=whole?(hot.includes(c)?c*4+band:c*4):c===0?(band===3?1:0):c===4?(band===2?18:17):c===2?c*4+band:c*4+(band===3?3:band===1?1:0);
         if(!ids.has(key)){ids.set(key,this.parts.length);this.parts.push({hull:b,col:c,quads:0,min:V(1e9,1e9,1e9),max:V(-1e9,-1e9,-1e9),mass:0,nodes:[]});}
         const id=ids.get(key),g=this.parts[id];
         this.chunkOf[i]=id;g.quads++;g.mass+=s.quadMass[i];g.min.min(V(x,y,z));g.max.max(V(x,y,z));
@@ -78,6 +79,20 @@ export class ChunkRun{
         const k=this.flex,m=def.glide(g.center,r);
         g.drift.set(...m.v).multiplyScalar(k);
         g.axis.set(...m.w);g.spin=g.axis.length()*k;g.axis.normalize();
+      }else if(def.hits){
+        // One push for each round. They add up, so a section between two
+        // strikes answers both, and nothing moves before the first lands.
+        const k=Math.sqrt(energy/(bent?strength:1));
+        g.kicks=def.hits.map(hit=>{
+          const to=g.center.clone().sub(V(...hit.at)),d=to.length();
+          if(bent){const m=def.glide(g.center,r,hit);return {start:hit.time+.05+d/1100+r.range(0,.08),v:V(...m.v).multiplyScalar(k),w:V(...m.w).multiplyScalar(k),near:Math.exp(-d*d/90000)};}
+          const far=d/L,out=to;out.y*=2.1;out.z*=1.45;out.normalize();
+          // Outwards along the hull, never into the neighbours.
+          out.x=Math.abs(out.x)*Math.sign(g.center.x-src.x);
+          return {start:hit.time+.03+far*.24+r.range(0,.06),v:out.multiplyScalar(L*energy*r.range(.009,.015)/(.38+far*1.45)/weight*Math.exp(-far*2.2)),
+            w:g.axis.clone().multiplyScalar(g.spin*Math.exp(-far*3)*.6),near:Math.exp(-d*d/90000)};
+        });
+        g.start=Math.min(...g.kicks.map(p=>p.start));
       }else if(bent&&def.glide){
         const k=Math.sqrt(energy/strength),m=def.glide(def.short==='Blast'?g.center:V(middle(g.col),g.center.y,g.center.z),r);
         g.pivot=def.short==='Blast'?g.center:V(middle(g.col),0,0);g.arm=g.center.clone().sub(g.pivot);
@@ -85,7 +100,7 @@ export class ChunkRun{
       }
       g.pos=V();g.rot=new Quaternion();
     }
-    this.power=1;
+    this.power=1;this.dent=34*Math.min(1.7,Math.sqrt(energy/strength));
     this.history=[{t:0,tears:0,strain:0,meanStrain:0,spread:1}];this.maxSampled=0;this.damageRef=null;this._tip=null;this._cur=null;
     if(def.hulls.length>1)this.collide();
   }
@@ -136,12 +151,21 @@ export class ChunkRun{
       parts.forEach((g,n)=>{const o=n*7;g.pos.set(...[0,1,2].map(m=>a[o+m]+(b[o+m]-a[o+m])*f));g.rot.set(a[o+3],a[o+4],a[o+5],a[o+6]).slerp(Q.set(b[o+3],b[o+4],b[o+5],b[o+6]),f);});
       return;
     }
+    const turn=V();
     for(const g of parts){
       const a=Math.max(0,t-g.start);
       if(this.well){
         const k=smooth(a,0,1.35)+.052*Math.max(0,a-1.35);
         g.rot.setFromAxisAngle(g.axis,g.spin*k);
         g.pos.copy(g.center).addScaledVector(g.drift,k);
+      }else if(g.kicks){
+        g.pos.copy(g.center);turn.set(0,0,0);
+        for(const p of g.kicks){
+          const b=t-p.start;if(b<=0)continue;
+          const shock=1-Math.exp(-b*15),e=b-.7*(1-Math.exp(-b/.7));
+          g.pos.addScaledVector(p.v,bent?e:shock*1.02+b*.36);turn.addScaledVector(p.w,bent?e:shock*.65+b*.85);
+        }
+        const w=turn.length();g.rot.setFromAxisAngle(turn.divideScalar(w||1),w);
       }else if(bent){
         // Heavy: it gathers way over a second instead of jumping.
         const k=a-.9*(1-Math.exp(-a/.9));
@@ -162,6 +186,10 @@ export class ChunkRun{
       let X=rest[o]-c.x,Y=rest[o+1]-c.y,Z=rest[o+2]-c.z;
       const age=at-g.start;
       heat[i]=edge[i]<2&&age>0?Math.exp(-age/2.6)*(this.def.short==='Blast'?.95:.5):0;
+      if(g.kicks&&edge[i]<2){
+        let h=0;for(const p of g.kicks)if(at>p.start)h=Math.max(h,p.near*Math.exp((p.start-at)/2.6));
+        heat[i]=h*.8;
+      }
       if(this.well)heat[i]*=Math.exp(-g.dist*g.dist/60000);
       if(bent){
         const f=this.shape(rest,o,g,at,edge[i],X,Y,Z,src);X=f[0];Y=f[1];Z=f[2];
@@ -194,7 +222,7 @@ export class ChunkRun{
     if(at>this.maxSampled&&at-this.maxSampled>.35){
       let tau=this.maxSampled;
       while(true){
-        const near=tau<3||(this.contact!=null&&Math.abs(tau-this.contact)<2);
+        const near=tau<(this.def.hits?.at(-1).time??0)+3||(this.contact!=null&&Math.abs(tau-this.contact)<2);
         const h=near?(this.bent?.2:.15):(this.bent?.45:.35);
         tau+=h;
         if(tau>=at-.05)break;
@@ -225,6 +253,7 @@ export class ChunkRun{
       const k=.48*this.flex*smooth(t,.06,1.25)*(1-smooth(d/this.well.radius,.45,1.48));
       return [X-k*(wx-.24*wz),Y-k*wy,Z-k*(wz+.24*wx)];
     }
+    if(this.def.hits)return this.battered(rest,o,g,t,edge,X,Y,Z);
     const near=this.frames?clamp((t-(this.contact??99))*.5,0,1)*Math.exp(-g.dist/500):1;
     const ramp=smooth(t-(this.frames?(g.start??99):d/520),0,1.9)*(this.frames?near*.8:1);
     if(ramp<=0)return [X,Y,Z];
@@ -236,6 +265,25 @@ export class ChunkRun{
     y+=rest[o+1]/rr*(lip+swell);z+=rest[o+2]/rr*(lip+swell);
     const crumple=Math.exp(-edge/34)*ramp*4.5;
     return [X+Math.sin(rest[o+1]*.075+rest[o]*.05)*crumple,y+Math.sin(rest[o]*.07+rest[o+2]*.05)*crumple,z+Math.sin(rest[o]*.062+rest[o+1]*.07)*crumple];
+  }
+  // Several rounds: each leaves its own dent and bends the sections around it.
+  // Steel that an earlier round strained gives more to the next.
+  battered(rest,o,g,t,edge,X,Y,Z){
+    const wx=rest[o],wy=rest[o+1],wz=rest[o+2],rr=Math.hypot(wy,wz)+1;
+    let bend=0,y=Y,z=Z,worn=0;
+    for(const {at,time} of this.def.hits){
+      if(t<=time)break;
+      const d=Math.hypot(wx-at[0],wy-at[1],wz-at[2]),k=smooth(t-time-d/1100,0,.9),reach=Math.exp(-d*d/90000)*k;
+      if(k<=0)continue;
+      const dent=this.dent*(1+worn)*Math.exp(-d*d/7200)*k,l=Math.hypot(at[1],at[2]);
+      y-=at[1]/l*dent;z-=at[2]/l*dent;
+      bend+=reach*(1+worn);worn+=.6*reach;
+    }
+    if(!bend)return [X,Y,Z];
+    const b=g.bend*X*X*bend,a=g.wring*X*bend,c=Math.cos(a),s=Math.sin(a),y0=y*c-z*s,z0=y*s+z*c;
+    const lip=Math.exp(-edge/46)*bend*(6+12*Math.sin(wy*.043+wz*.037+g.dist)),crumple=Math.exp(-edge/34)*bend*4.5;
+    return [X+Math.sin(wy*.075+wx*.05)*crumple,y0+g.bendAxis.y*b+wy/rr*lip+Math.sin(wx*.07+wz*.05)*crumple,
+      z0+g.bendAxis.z*b+wz/rr*lip+Math.sin(wx*.062+wy*.07)*crumple];
   }
   get pose(){return this;}
   bytes(){return this.parts.length*32;}

@@ -101,12 +101,15 @@ class View{
     const cap=this.run.sim?this.run.sim.cap:this.run.N;
     this.skin=new Skin(s,cap);this.model=new Model(geometry,this.skin,s);
     this.story=new Story(s,def,this.run);
-    this.effects=new Effects(stage.u,tier==='low'?{sparks:2400,plates:600,puffs:900}:{});
+    // Three rounds fill the rings three times over. An overwritten birth is
+    // missing for good when the clock runs back, so a salvo gets room for all.
+    const low=tier==='low';
+    this.effects=new Effects(stage.u,def.hits?low?{sparks:7000,plates:1100,puffs:4000}:{sparks:15000,plates:2700,puffs:13000}:low?{sparks:2400,plates:600,puffs:900}:{});
     if(this.run.well)this.horizon=new WellEffect(stage.u,this.run.well);
     this.outline=new PlateOutline(stage.u.uCut,stage.u.uWell);
     this.solids=new Scene();this.solids.add(this.effects.sparks.m,this.effects.plates.m);
     this.gas=new Scene();this.gas.add(this.effects.puffs.m);
-    this.shown=0;this.seen=-9;this.before=new Float64Array(cap*3);this.rect=[0,0,1,1];this.scissor=[0,0,1,1];
+    this.shown=0;this.struck=0;this.seen=-9;this.before=new Float64Array(cap*3);this.rect=[0,0,1,1];this.scissor=[0,0,1,1];
     this.bayOpen=new Float32Array(s.bays);this.run.to(-1);this.spread();
     // A few hundred points of the hulls at the moment it starts, to frame them.
     const x=Float64Array.from(s.rest);place(def,s,1,x);this.points=[];
@@ -118,7 +121,7 @@ class View{
     }
     this.centre=new Vector3((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
   }
-  reset(){this.effects.clear();this.skin.reset();this.shown=0;this.seen=-9;this.count=0;this.met=false;this.struck=false;this.joins=false;this.bayOpen.fill(0);}
+  reset(){this.effects.clear();this.skin.reset();this.shown=0;this.seen=-9;this.count=0;this.met=false;this.struck=0;this.joins=false;this.bayOpen.fill(0);}
   to(t,limit){
     const {run,skin,model,story}=this;
     run.to(t,limit);
@@ -164,6 +167,7 @@ class View{
         if(well.contains(...p,well.core(t)))continue;
       }
       let power=run.p?clamp(run.p[bay]/4e6,0,1):this.def.name==='Reactor blast'?Math.exp(-t/2):0;
+      if(!run.p&&this.def.hits)for(const h of this.def.hits)if(t>=h.time)power=Math.max(power,.3*Math.exp((h.time-t)/1.2)*Math.exp(-(((p[0]-h.at[0])/170)**2)));
       if(shell&&this.bayOpen[bay]<14){power=Math.max(power,.42);this.bayOpen[bay]++;}
       if(!shell)power*=.4;
       effects.tear(p,v,o.map(h=>h/l),t,power,this.def.name==='Reactor blast'?1:.45,this.def.name==='Reactor blast'?power:0);
@@ -182,13 +186,15 @@ class View{
       for(let i=0;i<rate*8;i++){const p=this.rub(r);if(p)effects.spark(p,[r.range(-70,70),r.range(-90,90),r.range(-90,90)],t,r.range(1,3.5),r.range(.3,.9),r.range(.6,1));}
       for(let i=0;i<rate*.7;i++){const p=this.rub(r);if(p)effects.puff(p,[r.range(-22,22),r.range(-45,45),r.range(-45,45)],t,r.range(3,6),r.range(5,12),r.range(10,24),r.range(.12,.32),r()<.5?1:2);}
     }
-    if(this.def.name==='Broken back'&&t>=0&&!this.struck){
-      this.struck=true;shake=Math.max(shake,.8);const r=effects.r,p=this.def.source.map((v,i)=>i?v*1.04:v),out=inward(this.def.source).map(v=>-v);
+    const blows=this.def.hits??(this.def.name==='Broken back'?[{at:this.def.source,time:0}]:[]);
+    while(this.struck<blows.length&&t>=blows[this.struck].time){
+      const {at,time}=blows[this.struck++],r=effects.r,p=at.map((v,i)=>i?v*1.04:v),out=inward(at).map(v=>-v);
+      shake=Math.max(shake,.8);
       const spray=(a,b,s)=>{const k=r.range(a,b);return out.map((e,i)=>e*k+r.range(-s,s));};
-      for(let i=0;i<420;i++)effects.spark(p.map(e=>e+r.range(-22,22)),spray(30,330,150),0,r.range(1.4,5),r.range(.4,1.3),r.range(.7,1.2));
+      for(let i=0;i<420;i++)effects.spark(p.map(e=>e+r.range(-22,22)),spray(30,330,150),time,r.range(1.4,5),r.range(.4,1.3),r.range(.7,1.2));
       // Thrown back out of the hole as a ragged cone, thin and fast.
-      for(let i=0;i<54;i++){const s=r()**.6;effects.puff(p.map(e=>e+r.range(-14,14)),spray(15,260*s,26+80*s),r()*.35,r.range(.8,3.4),r.range(4,11),r.range(12,46),r.range(.18,.55),i%3===0?0:i%3);}
-      for(let i=0;i<46;i++)effects.plate(p.map(e=>e+r.range(-34,34)),spray(20,150,70),r()*.3,r.range(1.5,7),.25);
+      for(let i=0;i<54;i++){const s=r()**.6;effects.puff(p.map(e=>e+r.range(-14,14)),spray(15,260*s,26+80*s),time+r()*.35,r.range(.8,3.4),r.range(4,11),r.range(12,46),r.range(.18,.55),i%3===0?0:i%3);}
+      for(let i=0;i<46;i++)effects.plate(p.map(e=>e+r.range(-34,34)),spray(20,150,70),time+r()*.3,r.range(1.5,7),.25);
     }
     for(let i=0;i<run.N*3;i++)before[i]=x[i];
     this.count=run.N;this.seen=t;
@@ -207,7 +213,7 @@ class View{
     const T=Math.tan(cam.fov*Math.PI/360),A=w/h,back=new Vector3(Math.sin(spec.yaw)*Math.cos(spec.pitch),Math.sin(spec.pitch),Math.cos(spec.yaw)*Math.cos(spec.pitch));
     const right=new Vector3(0,1,0).cross(back).normalize(),up=back.clone().cross(right);
     const baseAt=spec.target?new Vector3(...spec.target):this.centre.clone(),at=baseAt.clone(),p=new Vector3();
-    const W=preset==='quarter'&&this.def.hulls.length>1?1.06:.9,H=.72;
+    const W=preset==='quarter'?this.def.camera.fill??(this.def.hulls.length>1?1.06:.9):.9,H=.72;
     let front=0;
     if(preset!=='quarter')for(const q of this.points)front=Math.max(front,p.copy(q).sub(baseAt).dot(back));
     const minD=preset!=='quarter'?front+460:0;
@@ -1251,7 +1257,7 @@ function sync(redraw=true){
   if(redraw)wake();
 }
 function wire(){
-  const compactScenes=matchMedia('(max-width:1120px),(max-height:480px)');
+  const compactScenes=matchMedia('(max-width:1200px),(max-height:480px)');
   for(const [k,s] of Object.entries(scenarios)){
     const b=document.createElement('button');b.type='button';b.dataset.scene=k;b.title=s.name;
     const label=()=>b.textContent=compactScenes.matches?s.short:s.name;

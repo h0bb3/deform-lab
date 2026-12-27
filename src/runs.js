@@ -87,8 +87,10 @@ export class LiveRun{
       this.heat[n]=(n<a.N?a.heat[n]+(b.heat[n]-a.heat[n])*f:b.heat[n]*f)/255;
     }
     if(this.p){
+      // A charge fires at one instant. Blending across it would light the room early.
+      const c=this.gas.later?.find(c=>c.time>a.t&&c.time<=b.t),g=c?+(t>=c.time):f;
       const ap=a.p,bp=b.p;
-      for(let j=0;j<this.p.length;j++)this.p[j]=ap[j]+(bp[j]-ap[j])*f;
+      for(let j=0;j<this.p.length;j++)this.p[j]=ap[j]+(bp[j]-ap[j])*g;
     }
     this.N=N;this.q=b.q;this.tears=t<=0?0:this.tearsAt(t);
   }
@@ -115,6 +117,9 @@ export class BakedRun extends LiveRun{
   }
 }
 
+// A round strikes the skin: a hard flash just outside it.
+const glare=(at,a)=>[150*Math.exp(-a/.25)+14*Math.exp(-a/1.3),at.map((v,i)=>i?v*1.25:v)];
+
 // Fire, lamps and soot follow the same story in every technique.
 export class Story{
   constructor(s,def,run){
@@ -125,6 +130,7 @@ export class Story{
     this.dark=this.mid.map((m,b)=>{
       const second=s.hulls.length>1&&b>=s.hulls[1].firstBay;
       const d=def.hulls.length>1?(second?Math.abs(m[0]):Math.abs(m[0]-600)):Math.abs(m[0]-src[0]);
+      if(def.hits)return Math.min(...def.hits.map(h=>h.time+Math.abs(m[0]-h.at[0])/330))+.12+r()*1.6;
       return (def.hulls.length>1?1+d/190:d/330+.12)+r()*1.6+(def===undefined?0:0);
     });
     this.scorch=new Float32Array(s.N);
@@ -135,6 +141,7 @@ export class Story{
     const g=this.run.gas;
     if(g)return g.flash;
     if(this.flashes)return this.flashes;
+    if(this.def.hits)return this.flashes=this.def.hits.map(({at,time,burst})=>({time:Math.max(.02,time),at:[at[0],at[1]*.5,at[2]*.45],energy:burst*this.run.energy}));
     if(this.def.name==='Reactor blast')return this.flashes=[{time:.02,at:this.def.source,energy:6e13},{time:2.9,at:[-370,0,0],energy:2.4e13},{time:5.2,at:[310,0,0],energy:3e13}];
     return this.flashes=[];
   }
@@ -148,6 +155,7 @@ export class Story{
       all.push([I,f.at]);
     }
     const hit=this.hit(t);if(hit)all.push(hit);
+    for(const {at,time} of this.def.hits??[])if(t>time&&t<time+4)all.push(glare(at,t-time));
     all.sort((a,b)=>b[0]-a[0]);
     all.slice(0,4).forEach(([I,p],i)=>fires[i].set(p[0],p[1],p[2],I));
     for(let b=0;b<s.bays&&b<40;b++){
@@ -158,13 +166,25 @@ export class Story{
   }
   hit(t){
     if(this.run.well)return [this.run.well.core(t)*.32,this.def.source];
-    if(this.def.name==='Broken back'&&t>0&&t<4)return [150*Math.exp(-t/.25)+14*Math.exp(-t/1.3),this.def.source.map((v,i)=>i?v*1.25:v)];
+    if(this.def.name==='Broken back'&&t>0&&t<4)return glare(this.def.source,t);
     const p=this.run.sim?.hitAt??this.run.hitAt,h=this.run.sim?.firstHit??this.run.contact;
     if(this.def.hulls.length>1&&p&&t>h){const a=t-h;return [(26*Math.exp(-a/3.5))*(.6+.4*Math.sin(t*37)*Math.sin(t*61)),p];}
     return null;
   }
   soot(t){
-    const {s,scorch}=this,R=this.def.name==='Reactor blast'?165:this.def.name==='Broken back'?70:0;
+    const {s,scorch,def}=this;
+    if(def.hits){
+      for(let i=0;i<s.N;i++){
+        let v=0;
+        for(const {at,time} of def.hits){
+          if(t<=time)break;
+          v=Math.max(v,Math.exp(-((s.rest[i*3]-at[0])**2+(s.rest[i*3+1]-at[1])**2+(s.rest[i*3+2]-at[2])**2)/6400)*smooth(t-time,0,.5));
+        }
+        scorch[i]=v;
+      }
+      return scorch;
+    }
+    const R=this.def.name==='Reactor blast'?165:this.def.name==='Broken back'?70:0;
     if(!R)return scorch;
     const fl=this.list().slice(0,6);
     for(let i=0;i<s.N;i++){

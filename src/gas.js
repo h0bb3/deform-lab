@@ -39,9 +39,7 @@ export class Gas{
       this.sign[i]=d<0?-1:1;
     }
     this.gone=new Float32Array(s.Q);this.count=0;
-    let b=0,best=Infinity;
-    this.middle.forEach((m,i)=>{const d=Math.hypot(m[0]-at[0],m[1]-at[1],m[2]-at[2]);if(d<best){best=d;b=i;}});
-    this.first=b;
+    const b=this.first=this.nearest(at);
     this.wallTotal=new Float64Array(s.bays);this.wallGone=new Float64Array(s.bays);
     for(const i of this.walls)this.wallTotal[s.bay[i]]++;
     sim.glow=.95;
@@ -53,7 +51,12 @@ export class Gas{
     this.flash.push({time,bay,at:[...at],energy});
     if(time<this.lit[bay]){this.lit[bay]=time;this.from[bay]=[...at];}
   }
-  charge(bay,energy,time){(this.later??=[]).push({bay,energy,time});}
+  nearest(at){
+    let b=0,best=Infinity;
+    this.middle.forEach((m,i)=>{const d=Math.hypot(m[0]-at[0],m[1]-at[1],m[2]-at[2]);if(d<best){best=d;b=i;}});
+    return b;
+  }
+  charge(bay,energy,time,at=null){(this.later??=[]).push({bay,energy,time,at});}
   open(i){
     // How much of a plate's rim has parted from its neighbours, 0 to 1.
     const {s,q,x}=this.sim;let v=0;
@@ -68,7 +71,7 @@ export class Gas{
   apply(sim,h){
     const {s,q,x,f}=sim,t=sim.time,p=this.p;
     if(this.later)for(const c of this.later)if(!c.done&&t>=c.time){
-      c.done=true;const m=this.middle[c.bay];this.ignite(c.bay,m.slice(0,3),c.energy,t);
+      c.done=true;const m=this.middle[c.bay];this.ignite(c.bay,c.at??m.slice(0,3),c.energy,t);
     }
     if(this.count++%8===0){
       this.leak.fill(0);
@@ -86,8 +89,11 @@ export class Gas{
       if(b+1<p.length&&this.sameHull(b)&&there(p[b]>p[b+1]?b:b+1,p[b]>p[b+1]?b+1:b)){
         const hole=.012+(this.wallTotal[b+1]?this.wallGone[b+1]/this.wallTotal[b+1]:0);
         const area=1.8e4*Math.min(1,hole*1.6),flow=(p[b]-p[b+1])*area*700*h/Math.max(this.volume[b],1e5);
-        const limit=clamp(flow,-p[b+1]*.4,p[b]*.4);
-        p[b]-=limit;p[b+1]+=limit*this.volume[b]/this.volume[b+1];
+        // Never past the point where both rooms hold the same pressure. The bow
+        // is tiny: overshooting there swings below zero and grows without end.
+        const ratio=this.volume[b]/this.volume[b+1],even=Math.abs(p[b]-p[b+1])/(1+ratio);
+        const limit=clamp(flow,-Math.min(p[b+1]*.4,even),Math.min(p[b]*.4,even));
+        p[b]-=limit;p[b+1]+=limit*ratio;
         // The front goes through when it has crossed the room and the wall gives.
         for(const [near,far] of [[b,b+1],[b+1,b]])if(this.lit[near]<t&&this.lit[far]===Infinity&&p[far]>2.2e5){
           const wall=[(this.middle[b][0]+this.middle[b+1][0])/2,this.middle[near][1],this.middle[near][2]];

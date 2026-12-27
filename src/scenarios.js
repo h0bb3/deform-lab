@@ -14,6 +14,29 @@ export const inward=([,y,z])=>{const l=Math.hypot(y,z)||1;return [0,-y/l,-z/l];}
 // Contact radius of a node: wide enough that no other node slips between.
 const reachOf=(s,hulls=1)=>Math.min(31,Math.max(20,26*Math.sqrt(4181/Math.max(1200,s.N/hulls))));
 
+// A round that lands on the skin at its own moment. The load follows each
+// node's place in the whole hull and its mass now, so halves of a node that has
+// already split share the blow and the total push stays the same.
+function round(sim,{at,time,push},energy,{wide=70,deep=150,long=.22}={}){
+  const {s}=sim,in_=inward(at),weight=new Float64Array(s.N);
+  let sum=0;
+  for(let i=0;i<s.N;i++){
+    const dx=s.rest[i*3]-at[0],dy=s.rest[i*3+1]-at[1],dz=s.rest[i*3+2]-at[2];
+    const into=dy*in_[1]+dz*in_[2],side2=dx*dx+dy*dy+dz*dz-into*into;
+    const w=Math.exp(-side2/(wide*wide))*(1-smooth(into,10,deep));
+    if(w>.01){weight[i]=w;sum+=w*s.mass[i];}
+  }
+  sim.fields.push(a=>{
+    const t=a.time-time;
+    if(t<0||t>long)return;
+    const k=push*energy/long/sum*1.5708*Math.sin(t/long*3.1416);
+    for(let i=0;i<a.N;i++){
+      const w=weight[a.origin[i]];
+      if(w){a.f[i*3+1]+=w*k*a.m[i]*in_[1];a.f[i*3+2]+=w*k*a.m[i]*in_[2];}
+    }
+  });
+}
+
 export const scenarios={
   reactor:{
     name:'Reactor blast',short:'Blast',movable:true,
@@ -126,6 +149,30 @@ export const scenarios={
       sim.glow=.83;
       sim.fields.push((s,h)=>well.apply(s,h));
       return null;
+    },
+  },
+  salvo:{
+    name:'Broadside salvo',short:'Salvo',
+    line:'Three heavy rounds walk the flank from bow to stern, 1.8 seconds apart. Each one finds steel the last has already strained.',
+    // hits: every blow in order. at: on the skin, time: when it lands, push:
+    // newton seconds, burst: joules behind the plating.
+    hulls:[{design:'ship'}],source:[40,6,130],
+    hits:[{at:[400,-2,95],time:0,push:4.4e10,burst:.6e13},{at:[40,6,130],time:1.8,push:9e10,burst:1.5e13},{at:[-320,2,112],time:3.6,push:7e10,burst:1.2e13}],
+    end:13,camera:{yaw:.38,pitch:.24,dist:1360,target:[-20,0,0],fill:.8},
+    pace:[[-1.2,1],[-.1,1],[.04,.25],[.9,.5],[1.72,.6],[1.84,.25],[2.7,.5],[3.52,.6],[3.64,.25],[4.6,.5],[7,1]],
+    glide(c,r,{at}){
+      const e=(c.x-at[0])/210,g=Math.exp(-e*e),n=inward(at),v=30*g*(c.z>30?1.25:c.z<-30?.8:1);
+      return {v:[Math.sign(e)*5*g,n[1]*v+(c.y>20?9:-3)*g+r.range(-4,4)*g,n[2]*v+r.range(-4,4)*g],
+        w:[r.range(-.05,.05)*g,n[2]*.16*e*g,r.range(-.03,.03)*g]};
+    },
+    build(sim,{energy}){
+      const [first,...rest]=this.hits,inside=({at})=>[at[0],at[1]*.5,at[2]*.45];
+      // The round goes through the plating and bursts in the bay behind it.
+      const gas=new Gas(sim,{at:inside(first),energy:first.burst*energy});
+      for(const h of rest)gas.charge(gas.nearest(inside(h)),h.burst*energy,h.time,inside(h));
+      for(const h of this.hits)round(sim,h,energy);
+      sim.fields.push((s,h)=>gas.apply(s,h));
+      return gas;
     },
   },
 };

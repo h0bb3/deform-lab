@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect|well ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect|well|salvo ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect','well']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect','well','salvo']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -2281,9 +2281,9 @@ def well(b):
               const v=lab.views[0],r=v.run,u=lab.stage.u.uWell.value;
               const p=lab.stage.camera.position.clone().fromArray(r.well.source).project(lab.stage.camera);
               return {
-                fit:buttons.length===5&&rects.every((a,i)=>a.top===rects[0].top&&a.left>=0&&a.right<=innerWidth&&
+                fit:buttons.length===6&&rects.every((a,i)=>a.top===rects[0].top&&a.left>=0&&a.right<=innerWidth&&
                   a.top<100&&a.width>=44&&a.height>=(innerWidth<600?44:36)&&(!i||a.left>=rects[i-1].right-.1))&&
-                  rects[4].right<=(innerWidth<600?innerWidth:panel.getBoundingClientRect().left),
+                  rects[5].right<=(innerWidth<600?innerWidth:panel.getBoundingClientRect().left),
                 name:buttons[4].textContent,pressed:buttons[4].getAttribute('aria-pressed'),
                 solved:r.t===1.2&&r.x.every(Number.isFinite)&&v.skin.nodes.every(Number.isFinite)&&
                   v.skin.cells.some((a,i)=>i%12===0&&a===-1)&&u.w===r.well.cut(r.t),
@@ -2291,7 +2291,7 @@ def well(b):
                 interactive:lab.link(true).includes('scene=well')&&lab.link(true).includes('t=1.2')
               };
             }""")
-            check(case+' five buttons fit one row',box['fit'] and box['pressed']=='true' and
+            check(case+' six buttons fit one row',box['fit'] and box['pressed']=='true' and
                   box['name']==('Well' if mobile else 'Gravity well') and p.evaluate(wide)==0)
             check(case+' paused on active pulse',st['tech']==[tech] and not st['play'] and box['solved'] and box['interactive'])
             # Check pixels of the rendered mouth, without any DOM text or controls.
@@ -2369,6 +2369,77 @@ def well(b):
         check(f'well {w} scene switch',p.evaluate("lab.state.scene==='well'&&lab.state.playing&&lab.state.t<0"))
         check(f'well {w} no browser errors {errors}',not errors)
         ctx.close()
+def salvo(b):
+    """Three rounds, bow to stern: every technique answers each one, on both layouts."""
+    os.makedirs('shots',exist_ok=True)
+    for w,h in [(1440,900),(390,844)]:
+        mobile=w==390
+        ctx=b.new_context(viewport={'width':w,'height':h},device_scale_factor=2 if mobile else 1,
+                          has_touch=mobile,is_mobile=mobile,permissions=['clipboard-read','clipboard-write'])
+        p=ctx.new_page();errors=[]
+        p.on('pageerror',lambda e:errors.append(str(e)))
+        p.on('console',lambda m:errors.append(m.text[:250]) if m.type=='error' else None)
+        def load(q):
+            p.goto(url+'?scene=salvo&detail=low'+q);p.wait_for_function('window.lab');return settle(p)
+        for tech in ('live','baked','bent','rigid'):
+            st=load(f'&tech={tech}&t=5');case=f'salvo {w} {tech}'
+            box=p.evaluate("""()=>{
+              const bs=[...scenes.children],r=bs.map(b=>b.getBoundingClientRect()),l=line.getBoundingClientRect(),v=lab.views[0],run=v.run;
+              const at=[-.5,1.7,3.5,5].map(t=>run.damageAt(t));
+              return {fit:bs.length===6&&r.every((a,i)=>a.top===r[0].top&&a.left>=0&&(!i||a.left>=r[i-1].right-.1)&&bs[i].scrollWidth<=bs[i].clientWidth)&&
+                  r[5].right<=(innerWidth<600?innerWidth:panel.getBoundingClientRect().left)&&l.top>=r[0].bottom,
+                name:bs[5].textContent,pressed:bs[5].getAttribute('aria-pressed'),struck:v.struck,
+                finite:run.x.every(Number.isFinite)&&v.skin.nodes.every(Number.isFinite),
+                tears:at.map(d=>d.tears),strain:at.map(d=>d.meanStrain),spread:at.map(d=>d.spread)};
+            }""")
+            check(case+' six buttons fit one row above the text',box['fit'] and box['pressed']=='true' and
+                  box['name']==('Salvo' if mobile else 'Broadside salvo') and p.evaluate(wide)==0)
+            curve=box['tears'] if tech in ('live','baked') else box['strain'] if tech=='bent' else box['spread']
+            check(f'{case} answers all three rounds {[round(c,3) for c in curve]}',st['tech']==[tech] and not st['play'] and st['t']==5 and
+                  box['struck']==3 and box['finite'] and all(a<z for a,z in zip(curve,curve[1:])))
+            p.screenshot(path=f'shots/salvo-{w}-{tech}.png')
+        # The strike effects land on their own moments, one at a time.
+        st=load('&t=1');one=p.evaluate('lab.views[0].struck')
+        p.evaluate('lab.restart(2.5)');settle(p);two=p.evaluate('lab.views[0].struck')
+        check(f'salvo {w} rounds land in turn {one,two}',(one,two)==(1,2))
+        p.click('#firstTear');at=settle(p)
+        check(f'salvo {w} first tear',0<at['t']<1 and at['t']==p.evaluate('lab.firstTear()'))
+        # The inspector measures from the round nearest to the plate.
+        # Going back must bring the first fireball back, also at full energy.
+        load('&energy=100&t=5');slide(p,'time',169);settle(p)
+        check(f'salvo {w} keeps every spark for going back',p.evaluate('lab.views[0].effects.layers.every(l=>l.at<=l.n)'))
+        p.screenshot(path=f'shots/salvo-{w}-back.png')
+        load('&t=0')
+        dist=p.evaluate("""()=>lab.scenarios.salvo.hits.map(({at})=>{
+          const s=lab.views[0].s;let best=0,d=1e9;
+          for(let i=0;i<s.Q;i++){const e=Math.hypot(...[0,1,2].map(m=>s.centre[i*3+m]-at[m]));if(s.kind[i]===0&&e<d){d=e;best=i;}}
+          const n=lab.inspect(best);return [n.distLabel,Math.round(n.distance),n.status];
+        })""")
+        check(f'salvo {w} inspector {dist}',all(d[0]=='From impact' and d[1]<30 for d in dist) and p.evaluate('!inspector.hidden'))
+        p.click('#closeInspect');p.evaluate('lab.restart(5)');settle(p)
+        p.click('#share');p.wait_for_function("share.textContent==='Copied'")
+        clip=p.evaluate('navigator.clipboard.readText()');n=p.evaluate('lab.views[0].run.tears')
+        p.goto(clip);p.wait_for_function('window.lab');at=settle(p)
+        check(f'salvo {w} link opens the same wreck',all(k in clip for k in ('scene=salvo','t=5')) and 'at=' not in clip and at['t']==5 and p.evaluate('lab.views[0].run.tears')==n)
+        if mobile:p.tap('#more');p.wait_for_timeout(350)
+        p.select_option('#other','bent');st=settle(p)
+        check(f'salvo {w} split',st['runs']==[5,5] and p.evaluate('lab.views.every(v=>v.struck===3)&&lab.views[0].rect.join()!=lab.views[1].rect.join()'))
+        p.click('#compareMode [data-mode=curtain]')
+        for k in ('cutaway','plates'):p.check('#'+k)
+        p.wait_for_timeout(250)
+        check(f'salvo {w} curtain and cutaway',p.evaluate("lab.views[0].rect.join()===lab.views[1].rect.join()&&lab.stage.u.uCut.value.z&&lab.link(true).includes('wipe=1')"))
+        p.locator('#damageDetails').screenshot(path=f'shots/salvo-{w}-curve.png')
+        with p.expect_download() as save:p.click('#exportCsv')
+        csv=save.value.path().read_text();rows=[r.split(',') for r in csv.splitlines()]
+        check(f'salvo {w} A/B damage CSV',save.value.suggested_filename=='deform-salvo-live-vs-bent.csv' and rows[0][1]=='live_tears' and len(rows)>40 and 'NaN' not in csv
+              and int(rows[-1][1])==n)
+        if mobile:p.tap('#closePanel');p.wait_for_timeout(350)
+        p.screenshot(path=f'shots/salvo-{w}-curtain.png')
+        p.click('[data-scene=strike]');p.wait_for_function("lab.state.scene==='strike'&&lab.views[0].run.t>.05&&lab.views[0].struck===1",timeout=30000)
+        p.click('[data-scene=salvo]')
+        check(f'salvo {w} scene switch',p.evaluate("lab.state.scene==='salvo'&&lab.state.playing&&lab.state.t<0&&lab.views[0].struck===0"))
+        check(f'salvo {w} no browser errors {errors}',not errors)
+        ctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -2429,5 +2500,6 @@ with sync_playwright() as pw:
     if 'loop' in parts:loop(b)
     if 'inspect' in parts:inspect(b)
     if 'well' in parts:well(b)
+    if 'salvo' in parts:salvo(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)
