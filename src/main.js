@@ -1101,6 +1101,7 @@ function readout(t){
   if(atStart)$('stepBack').setAttribute('aria-disabled','true');else $('stepBack').removeAttribute('aria-disabled');
   if(atEnd)$('stepFwd').setAttribute('aria-disabled','true');else $('stepFwd').removeAttribute('aria-disabled');
   updateTear();
+  updateFine(false);
   updateDamage(at);
   updateInspect();
   syncSave();
@@ -1193,8 +1194,12 @@ function meter(){
   }));
   updateFine();
 }
-function updateFine(){
-  const s=views[0]?.s,live=views.find(v=>v.run.sim),nTears=live?.run.tears??0;
+let lastFineTears;
+function updateFine(force=true){
+  const s=views[0]?.s,live=views.find(v=>v.run.sim),nTears=live?(live.run.tears??0):null;
+  // The frame meter can go to sleep between the last tear and a pause.
+  if(!force&&nTears===lastFineTears)return;
+  lastFineTears=nTears;
   if(s)$('fine').textContent=`Milliseconds, median. ${s.Q.toLocaleString('en')} plates, ${((views[0].model.triangles||0)/1000).toFixed(0)}k triangles`+(live?`, ${nTears.toLocaleString('en')} tear${nTears===1?'':'s'}`:'')+(views.some(v=>v.tech==='baked')?`, ${(views.find(v=>v.tech==='baked').run.bytes()/1e6).toFixed(1)} MB of keys`:'')+'.'+(stage.timer?'':' This browser hides GPU time.');
 }
 

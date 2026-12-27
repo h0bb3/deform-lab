@@ -2304,6 +2304,29 @@ def well(b):
             glowing=sum(row[i]>195 and row[i]>row[i+2]+45 for row in rows for i in range(0,len(row),bpp))
             check(case+' dark core, glowing rim and no click through the core',
                   max(centre)<120 and glowing>r and p.evaluate('xy=>lab.inspectAt(...xy)',[cx,cy]) is None)
+        if not mobile:
+            p.goto(url+'?scene=well&detail=low')
+            p.wait_for_function('window.lab&&lab.state.t>1.08&&lab.views[0].run.tears>0',timeout=60000)
+            p.evaluate("""()=>{
+              const stage=lab.stage,render=stage.render.bind(stage);
+              window.draws=0;
+              stage.render=(...args)=>{draws++;return render(...args)};
+              document.getElementById('play').click();
+            }""")
+            def paused_counts(action):
+                settle(p)
+                p.wait_for_function("document.getElementById('fps').textContent==='–'")
+                p.evaluate('draws=0')
+                p.wait_for_timeout(200)
+                check('well tear counts agree at rest after '+action,p.evaluate("""()=>{
+                  const count=lab.views[0].run.tears.toLocaleString('en');
+                  return !lab.state.playing&&draws===0&&fine.textContent.includes(', '+count+' tear')&&
+                    damageStats.tBodies[0].rows[0].cells[1].textContent===count;
+                }"""))
+            paused_counts('pause')
+            slide(p,'time',275);paused_counts('scrub')
+            p.click('#stepBack');paused_counts('step')
+            p.click('#firstTear');paused_counts('first tear')
         load('&detail=low&t=2.6')
         p.screenshot(path=f'shots/well-{w}-after.png')
         tear=p.evaluate('lab.firstTear()')
