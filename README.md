@@ -13,7 +13,7 @@ Four things happen to the hull: a reactor blast, a broken back, a runaway drive 
 | **Baked** | The full solve, done once and played back |
 | **Live plates** | Up to 4,956 plates that stretch, buckle and tear, solved as you watch |
 
-Drag to turn, scroll or pinch to come closer. Double click the hull to hit it somewhere else. Space pauses, R replays, T jumps to the first tear, H hides the controls.
+Drag to turn, scroll or pinch to come closer. Click or tap a plate to inspect its live strain, tear limit, heat, status and distance from impact (`Esc` closes). Double click the hull to hit it somewhere else. Space pauses, R replays, T jumps to the first tear, H hides the controls.
 
 Press **O** or tick *Turntable* in *View* to circle the hull, even while paused. A full turn takes 30 seconds. Drag, zoom or choose a camera angle to stop. [Try a paused cutaway](https://h0bb3.github.io/deform-lab/?cut=side&orbit=1&t=1.5). With reduced motion enabled, press **O** to start the turn yourself.
 

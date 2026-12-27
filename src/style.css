@@ -167,8 +167,34 @@ footer{position:fixed;left:0;right:0;bottom:0;height:60px;padding:0 14px;display
   #curtain:hover .grip{border-color:var(--hot);background:#12171ef5}
 }
 #note{position:fixed;left:calc(50% - 148px);top:45%;transform:translate(-50%,-50%);margin:0;padding:10px 18px;background:var(--pane);border-radius:4px;font-variant-numeric:tabular-nums;pointer-events:none;max-width:calc(100vw - 32px);text-align:center}
+#inspector{position:fixed;right:312px;bottom:76px;width:248px;padding:10px 12px;background:#0a0d11eb;border:1px solid #ffffff26;border-radius:6px;box-shadow:0 4px 20px #000a;font-variant-numeric:tabular-nums;z-index:2}
+body:has(#split:not([hidden]):not(.wipe)) #inspector{bottom:108px}
+.insHead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:-4px -6px 2px 0}
+.insTitle{display:flex;align-items:center;gap:6px;min-width:0}
+#insSw{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--hot);margin-right:5px;vertical-align:1px}
+#insSw.b{background:var(--cmp)}
+#insTech{color:#c9c8c3;font-weight:500}
+#insId{font-size:13.5px;font-weight:600;color:var(--ink);white-space:nowrap}
+.insBadge{font-size:11px;font-weight:600;padding:1px 6px;border-radius:3px;border:1px solid #ffffff26;color:#c9c8c3;background:#ffffff10;white-space:nowrap}
+.insBadge[data-status=intact]{color:#9cd6e8;border-color:#4ec9e644;background:#4ec9e614}
+.insBadge[data-status=yielded]{color:#f6b468;border-color:#f07a3555;background:#f07a3518}
+.insBadge[data-status=torn]{color:#ff8f4a;border-color:#f07a3588;background:#f07a3529}
+.insBadge[data-status=detached]{color:#fff3c4;border-color:#ffd77a88;background:#f07a3538}
+.insBadge[data-status=bent]{color:#8cd8ee;border-color:#4ec9e655;background:#4ec9e61c}
+#closeInspect{min-height:32px;min-width:32px;padding:0;display:grid;place-items:center;color:var(--dim);font-size:18px;line-height:1;border-radius:4px}
+@media (hover:hover){#closeInspect:hover{color:var(--ink);background:#ffffff14}}
+#insZone{margin:0 0 7px;color:var(--dim);font-size:12px;line-height:1.3}
+#insMeter{height:3px;border-radius:2px;background:#ffffff18;overflow:hidden;margin:0 0 8px}
+#insBar{display:block;height:100%;width:0;background:var(--cmp);transition:width .08s linear,background .12s}
+#insBar.warn{background:var(--hot)}
+#insBar.torn{background:#fff3c4}
+.insGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin:0}
+.insGrid dt{color:var(--dim);font-size:11px;line-height:1.2}
+.insGrid dd{margin:1px 0 0;font-size:13px;font-weight:500;color:var(--ink)}
+.insGrid dd.insPull{color:#f59852}.insGrid dd.insPress{color:#6eb8ff}.insGrid dd.insHot{color:#ffb36b}.insGrid dd.na{color:var(--dim);font-weight:400}
+#insNote{margin:8px 0 0;padding-top:7px;border-top:1px solid var(--line);color:var(--dim);font-size:11.5px;line-height:1.35}
 body:not(.open):not(.plain):has(#split.wipe:not([hidden])) #note{top:28%}
-body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #split{display:none!important}
+body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #split,body.plain #inspector{display:none!important}
 @media (max-width:820px),(max-height:480px){
   header{left:16px;right:16px;top:calc(12px + env(safe-area-inset-top));max-width:none}
   h1{font-size:16px;margin-bottom:3px}#line{font-size:13px}
@@ -195,7 +221,13 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   #panelBar .panelTitle{font-size:14px;font-weight:600;color:var(--dim)}
   #closePanel{min-height:44px;padding:0 12px;border:1px solid #ffffff30;color:var(--ink)}
   body.open #panel{transform:none;visibility:visible}
-  body.open #scenes,body.open #split{visibility:hidden}
+  body.open #scenes,body.open #split,body.open #inspector{visibility:hidden}
+  #inspector,body:has(#split:not([hidden]):not(.wipe)) #inspector{left:12px;right:12px;width:auto;max-width:366px;bottom:calc(154px + env(safe-area-inset-bottom));top:auto;padding:8px 12px}
+  #inspector.top,body:has(#split:not([hidden]):not(.wipe)) #inspector.top{top:var(--split-top,108px);bottom:auto}
+  #closeInspect{min-height:44px;min-width:44px;margin:-6px -6px -6px 0}
+  .insGrid{grid-template-columns:repeat(4,1fr);gap:4px 8px}
+  .insGrid dt{font-size:10.5px}
+  .insGrid dd{font-size:12.5px}
   #split{inset:0 0 calc(104px + env(safe-area-inset-bottom)) 0}
   #split.wipe #nameA{left:16px;right:auto}
   #split.wipe #nameB{right:16px;left:auto}
@@ -247,7 +279,11 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   #split.wipe b{font-size:12px;padding:2px 7px}
   #curtain .grip{width:36px;height:36px}
   body.open #note{left:calc((100vw - 340px)/2);top:45%}
+  #inspector,#inspector.top,body:has(#split:not([hidden]):not(.wipe)) #inspector,body:has(#split:not([hidden]):not(.wipe)) #inspector.top{left:auto;right:12px;width:232px;top:calc(10px + env(safe-area-inset-top));bottom:auto;padding:8px 10px}
+  body:has(#split.wipe:not([hidden])) #inspector{top:auto;bottom:calc(104px + env(safe-area-inset-bottom))}
+  #closeInspect{min-height:36px;min-width:36px;margin:-4px -4px -4px 0}
+  .insGrid{grid-template-columns:1fr 1fr;gap:4px 10px}
 }
 body.plain #note{left:50%;top:45%}
 @media (hover:none) and (pointer:coarse){#keys{display:none}}
-@media (prefers-reduced-motion:reduce){#panel,#split.wipe::before,#split.wipe b,#curtain .grip,#damageDetails summary::after{transition:none}}
+@media (prefers-reduced-motion:reduce){#panel,#split.wipe::before,#split.wipe b,#curtain .grip,#damageDetails summary::after,#insBar{transition:none}}

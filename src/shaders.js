@@ -65,8 +65,8 @@ const place=`
 `;
 export const hullVertex=cage+`
 uniform mat4 viewMatrix,projectionMatrix;
-uniform float uPower[40],uGas[40];
-out vec3 vN,vT,vB,vP,vRest;out vec2 vUV,vST;out vec4 vMat,vS,vSeam;out float vRim,vPower,vGas;
+uniform float uPower[40],uGas[40],uPick;
+out vec3 vN,vT,vB,vP,vRest;out vec2 vUV,vST;out vec4 vMat,vS,vSeam;out float vRim,vPower,vGas,vPick;
 out vec2 vSlope;
 void main(){${place}
   vN=n;
@@ -74,7 +74,7 @@ void main(){${place}
   vB=M*(ends?vec3(0.,1.,0.):flat_?vec3(0.,0.,1.):vec3(0.,1.,0.));
   vP=world;vRest=rest;vUV=uv;vST=st;vMat=mat;vS=vec4(strain,S.zw);vSeam=seam;vRim=edge<4?1.:rim;vSlope=b3.yz;
   int bay=clamp(int(at(tFixed,id*3).w+.5),0,39);
-  vPower=uPower[bay];vGas=uGas[bay];
+  vPower=uPower[bay];vGas=uGas[bay];vPick=uPick>=-.5&&id==int(uPick+.5)?1.:0.;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
 export const depthVertex=cage+`
@@ -133,7 +133,7 @@ uniform sampler2D tPanel,tCloud,tMark;
 uniform float uDetail,uWave,uTime,uStressView,uPlateGrid,uPaint;
 uniform vec3 uEye;
 uniform vec4 uCut;
-in vec3 vN,vT,vB,vP,vRest;in vec2 vUV,vST;in vec4 vMat,vS,vSeam;in float vRim,vPower,vGas;in vec2 vSlope;
+in vec3 vN,vT,vB,vP,vRest;in vec2 vUV,vST;in vec4 vMat,vS,vSeam;in float vRim,vPower,vGas,vPick;in vec2 vSlope;
 out vec4 o;
 ${light}
 void main(){
@@ -256,6 +256,23 @@ void main(){
       c*=1.-halo*.56;
       c=mix(c,vec3(.40,.84,1.),grid*.72);
       c=mix(c,vec3(2.2,.56,.05),tear*.92);
+    }
+  }
+  if(vPick>.5){
+    vec3 hiCol=uStressView>.5?vec3(.92,.98,1.):vec3(.38,.90,1.);
+    c=mix(c,hiCol,.18);
+    if(type<=4){
+      vec4 pd=vec4(
+        fw.y>1e-5?vST.y/fw.y:1e4,
+        fw.x>1e-5?(1.-vST.x)/fw.x:1e4,
+        fw.y>1e-5?(1.-vST.y)/fw.y:1e4,
+        fw.x>1e-5?vST.x/fw.x:1e4
+      );
+      float pMin=min(min(pd.x,pd.y),min(pd.z,pd.w));
+      float pHalo=1.-smoothstep(1.6,3.6,pMin);
+      float pEdge=1.-smoothstep(.8,2.5,pMin);
+      c*=1.-pHalo*.5;
+      c=mix(c,hiCol*1.45,pEdge*.95);
     }
   }
   if(cutOn&&cutF>1e-4){

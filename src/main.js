@@ -10,6 +10,7 @@ import {scenarios,inward,place} from './scenarios.js';
 import {LiveRun,BakedRun,Story} from './runs.js';
 import {ChunkRun} from './chunks.js';
 import {buildDamageCsv} from './damage.js';
+import {pickPlate,inspectPlate,PlateOutline} from './inspect.js';
 import {stepOrbit,turnDistance} from './orbit.js';
 import {clamp,mix,smooth} from './util.js';
 
@@ -101,6 +102,7 @@ class View{
     this.skin=new Skin(s,cap);this.model=new Model(geometry,this.skin,s);
     this.story=new Story(s,def,this.run);
     this.effects=new Effects(stage.u,tier==='low'?{sparks:2400,plates:600,puffs:900}:{});
+    this.outline=new PlateOutline(stage.u.uCut);
     this.solids=new Scene();this.solids.add(this.effects.sparks.m,this.effects.plates.m);
     this.gas=new Scene();this.gas.add(this.effects.puffs.m);
     this.shown=0;this.seen=-9;this.before=new Float64Array(cap*3);this.rect=[0,0,1,1];this.scissor=[0,0,1,1];
@@ -215,11 +217,12 @@ class View{
     if(!list?.length)return this.run.hitAt?this.run.hitAt.map(v=>v+r.range(-40,40)):null;
     const i=list[Math.floor(r()*list.length/2)*2]*3,x=this.run.x;return [x[i],x[i+1],x[i+2]];
   }
-  dispose(){this.model.dispose();for(const l of this.effects.layers){l.m.geometry.dispose();l.m.material.dispose();}}
+  dispose(){this.model.dispose();this.outline.dispose();for(const l of this.effects.layers){l.m.geometry.dispose();l.m.material.dispose();}}
 }
 function rebuild(keep=[]){
   views.forEach(v=>keep.includes(v)||v.dispose());
   views=[state.tech,...(state.compare?[state.other]:[])].map(t=>keep.find(v=>v.tech===t)??new View(t));
+  if(inspected&&(!views[0]||views[0].s!==inspected.s||inspected.plate>=views[0].s.Q))clearInspect(false);
   stage.u.uWave.value=views[0].wave;layout();
   if(!stage.lost)$('note').hidden=true;
 }
@@ -430,6 +433,7 @@ function layout(){
   else document.documentElement.style.removeProperty('--note-y');
   views.forEach((v,i)=>{v.rect=box.rects[i];v.scissor=box.scissors[i];});
   positionSplit();
+  updateInspect();
   wake();
 }
 function pngName(){
@@ -493,7 +497,7 @@ function renderStill(dt=0){
   stage.u.uStreak.value=.05;
   stepCamera(dt,dt===0);
   for(const v of views){
-    stage.u.uTime.value=v.run.t;aim(state.t,v);
+    stage.u.uTime.value=v.run.t;aim(state.t,v);applyInspectVisual(v);
     const [,,sw,sh]=v.scissor??v.rect;
     if(sw>0&&sh>0)stage.render(v,{focus:k.clone().add(new Vector3(...v.off)),radius:far,exposure});
   }
@@ -618,16 +622,28 @@ function closePanel(returnFocus=false){
   layout();
 }
 const fingers=new Map();
+let clickDown=null,wasMulti=false,inspectTimer=0;
 view.addEventListener('pointerdown',e=>{
   setOrbit(false);
+  const hadPanel=small.matches&&document.body.classList.contains('open');
+  if(hadPanel)closePanel();
   view.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY,e.button]);orbit.held=true;
-  if(small.matches&&document.body.classList.contains('open'))closePanel();
+  if(fingers.size>1){wasMulti=true;clickDown=null;clearTimeout(inspectTimer);inspectTimer=0;}
+  else if(e.button===0&&!hadPanel&&!document.body.classList.contains('plain')){wasMulti=false;clickDown={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};}
+  else clickDown=null;
 });
-for(const n of ['pointerup','pointercancel'])view.addEventListener(n,e=>fingers.delete(e.pointerId));
+view.addEventListener('pointercancel',e=>{
+  fingers.delete(e.pointerId);
+  if(clickDown&&e.pointerId===clickDown.id)clickDown=null;
+  if(!fingers.size)wasMulti=false;
+});
 view.addEventListener('pointermove',e=>{
   const p=fingers.get(e.pointerId);if(!p)return;
   const dx=e.clientX-p[0],dy=e.clientY-p[1];
   if(!dx&&!dy)return;
+  if(clickDown&&e.pointerId===clickDown.id&&Math.hypot(e.clientX-clickDown.x,e.clientY-clickDown.y)>6){
+    clickDown.moved=true;clearTimeout(inspectTimer);inspectTimer=0;
+  }
   if(fingers.size===2){
     const [o]=[...fingers].filter(([k])=>k!==e.pointerId).map(([,v])=>v);
     const a=Math.hypot(p[0]-o[0],p[1]-o[1]),b=Math.hypot(e.clientX-o[0],e.clientY-o[1]);
@@ -650,12 +666,127 @@ function onWheel(e){
 view.addEventListener('contextmenu',e=>e.preventDefault());
 view.addEventListener('wheel',onWheel,{passive:false});
 
-// Double click or double tap: hit the hull there instead.
+// Single click: inspect a plate. Double click / double tap: hit the hull there instead.
 let tapped=0,tapAt=[0,0];
 view.addEventListener('pointerup',e=>{
+  fingers.delete(e.pointerId);
+  const clean=clickDown&&e.pointerId===clickDown.id&&!clickDown.moved&&!wasMulti;
+  if(clickDown&&e.pointerId===clickDown.id)clickDown=null;
+  if(!fingers.size)wasMulti=false;
+  if(!clean)return;
   const now=performance.now(),close=Math.hypot(e.clientX-tapAt[0],e.clientY-tapAt[1])<24;
-  if(now-tapped<360&&close){tapped=0;strikeAt(e.clientX,e.clientY);}else{tapped=now;tapAt=[e.clientX,e.clientY];}
+  if(now-tapped<360&&close){
+    clearTimeout(inspectTimer);inspectTimer=0;tapped=0;
+    if(scenarios[state.scene].movable)strikeAt(e.clientX,e.clientY);
+    else inspectAt(e.clientX,e.clientY);
+  }else{
+    tapped=now;tapAt=[e.clientX,e.clientY];
+    if(scenarios[state.scene].movable){
+      clearTimeout(inspectTimer);
+      // Raycast at pointerup so moving hulls pick the exact plate under the click;
+      // defer only showing the card so a double-click strike cancels cleanly.
+      const picked=pickAt(e.clientX,e.clientY);
+      inspectTimer=setTimeout(()=>{inspectTimer=0;commitInspect(picked);},250);
+    }else inspectAt(e.clientX,e.clientY);
+  }
 });
+let inspected=null,inspectKey='';
+function inspectView(){
+  if(!inspected||!views.length)return null;
+  let v=views.find(k=>k.tech===inspected.tech);
+  if(!v){v=views[0];inspected.tech=v.tech;}
+  return v;
+}
+function activePlate(){
+  if(!inspected||document.body.classList.contains('plain')||!views[0]||views[0].s!==inspected.s||inspected.plate>=views[0].s.Q)return -1;
+  return inspected.plate;
+}
+function applyInspectVisual(v){
+  const p=activePlate();
+  stage.u.uPick.value=p;
+  if(p>=0&&v.seen>=-8)v.outline.update(v,p,stage.camera.position,state.stress);
+  else v.outline.hide();
+}
+function clearInspect(redraw=true){
+  clearTimeout(inspectTimer);inspectTimer=0;
+  if(!inspected)return;
+  inspected=null;inspectKey='';
+  $('inspector').hidden=true;
+  $('inspector').classList.remove('top');
+  for(const v of views)v.outline.hide();
+  if(redraw)wake();
+}
+function setInspect(plate,tech=null){
+  clearTimeout(inspectTimer);inspectTimer=0;
+  if(plate===null||plate===false){clearInspect(true);return null;}
+  const v=(tech&&views.find(k=>k.tech===tech))??views[0];
+  if(!v||!Number.isInteger(plate)||plate<0||plate>=v.s.Q)return null;
+  inspected={plate,tech:v.tech,s:v.s};inspectKey='';
+  updateInspect(true);
+  wake();
+  return inspectPlate(v,plate,metres());
+}
+function updateInspect(force=false){
+  if(!inspected){$('inspector').hidden=true;return;}
+  const v=inspectView();
+  if(!v||v.s!==inspected.s||inspected.plate>=v.s.Q){clearInspect(false);return;}
+  const info=inspectPlate(v,inspected.plate,metres());
+  const strainPct=Math.abs(info.strain)*100;
+  const strainTxt=strainPct<.05?'0.0%':(info.strain>0?'+':'−')+(strainPct<99.95?strainPct.toFixed(1):Math.round(strainPct))+'%';
+  const strainCls=strainPct<.05?'':info.strain>0?'insPull':'insPress';
+  const limitTxt=info.hasSim?(info.tearLimit*100).toFixed(1)+'%':'–';
+  const heatPct=Math.round(info.heat*100),heatTxt=heatPct+'%';
+  const distTxt=Math.round(info.distance).toLocaleString('en')+' m';
+  const seamsTxt=info.hasSim&&info.tornSeams>0?` · ${info.tornSeams}/${info.joinedSeams} seams torn`:'';
+  const zoneTxt=info.zone+seamsTxt;
+  const viewIdx=views.indexOf(v),multi=views.length>1,techName=techniques[v.tech].short;
+  const stackedTop=multi&&!state.wipe&&small.matches&&innerHeight>innerWidth&&viewIdx===1;
+  const barPct=info.hasSim?Math.round(info.tearRatio*100):0;
+  const barCls=info.statusKey==='torn'||info.statusKey==='detached'?'torn':info.tearRatio>=.5?'warn':'';
+  const key=`${info.id}|${info.status}|${zoneTxt}|${strainTxt}|${limitTxt}|${heatTxt}|${distTxt}|${info.distLabel}|${barPct}|${barCls}|${multi?viewIdx+':'+techName:'-'}|${stackedTop?1:0}|${info.note??''}`;
+  if(!force&&key===inspectKey)return;
+  inspectKey=key;
+  const tw=$('insTechWrap'),sw=$('insSw');
+  tw.hidden=!multi;
+  if(multi){sw.className=viewIdx?'sw b':'sw a';$('insTech').textContent=techName;}
+  $('insId').textContent=`Plate #${info.id}`;
+  const st=$('insStatus');st.textContent=info.status;st.dataset.status=info.statusKey;
+  $('insZoneText').textContent=zoneTxt;
+  $('insMeter').hidden=!info.hasSim;
+  const bar=$('insBar');bar.style.width=barPct+'%';bar.className=barCls;
+  const sEl=$('insStrain');sEl.textContent=strainTxt;sEl.className=strainCls;
+  const lEl=$('insLimit');lEl.textContent=limitTxt;lEl.className=info.hasSim?'':'na';
+  const hEl=$('insHeat');hEl.textContent=heatTxt;hEl.className=heatPct>=10?'insHot':'';
+  $('insDistLabel').textContent=info.distLabel;
+  $('insDist').textContent=distTxt;
+  const noteEl=$('insNote');noteEl.hidden=!info.note;if(info.note)noteEl.textContent=info.note;
+  $('inspector').classList.toggle('top',stackedTop);
+  $('inspector').hidden=false;
+}
+function pickAt(cx,cy){
+  if(baking()||document.body.classList.contains('plain'))return {skip:true};
+  const X=cx*stage.dpr,Y=(innerHeight-cy)*stage.dpr;
+  const v=views.find(v=>{const r=v.scissor??v.rect;return X>=r[0]&&X<r[0]+r[2]&&Y>=r[1]&&Y<r[1]+r[3];});
+  if(!v||v.seen<-8)return {skip:true};
+  stepCamera(0,true);aim(state.t,v);
+  const cam=stage.camera;cam.aspect=v.rect[2]/v.rect[3];cam.updateProjectionMatrix();cam.updateMatrixWorld();
+  const mx=(X-v.rect[0])/v.rect[2]*2-1,my=(Y-v.rect[1])/v.rect[3]*2-1;
+  const hit=pickPlate(v,cam,mx,my,cutPlane());
+  return {hit,tech:v.tech,s:v.s};
+}
+function commitInspect(picked){
+  if(!picked||picked.skip||document.body.classList.contains('plain')||baking())return null;
+  if(picked.hit===null){clearInspect(true);return null;}
+  const v=views.find(k=>k.tech===picked.tech&&k.s===picked.s)??(views[0]?.s===picked.s?views[0]:null);
+  if(!v||picked.hit>=v.s.Q)return null;
+  inspected={plate:picked.hit,tech:v.tech,s:v.s};inspectKey='';
+  updateInspect(true);
+  wake();
+  const info=inspectPlate(v,picked.hit,metres());
+  $('announced').textContent=`Plate #${info.id}, ${info.zone}, ${info.status}`;
+  return picked.hit;
+}
+function inspectAt(cx,cy){return commitInspect(pickAt(cx,cy));}
 function strikeAt(cx,cy){
   const def=scenarios[state.scene];if(!def.movable)return;
   const X=cx*stage.dpr,Y=(innerHeight-cy)*stage.dpr,v=views.find(v=>{const r=v.scissor??v.rect;return X>=r[0]&&X<r[0]+r[2]&&Y>=r[1]&&Y<r[1]+r[3];});if(!v)return;
@@ -672,6 +803,7 @@ function strikeAt(cx,cy){
     if(d<.004&&k<score){score=k;best=i;}
   }
   if(best===null)return;
+  clearInspect(false);
   const c=[0,1,2].map(m=>v.s.centre[best*3+m]);
   def.source=def.short==='Blast'?[c[0],c[1]*.3,c[2]*.3]:c;
   restart();
@@ -947,6 +1079,7 @@ function readout(t){
   if(atEnd)$('stepFwd').setAttribute('aria-disabled','true');else $('stepFwd').removeAttribute('aria-disabled');
   updateTear();
   updateDamage(at);
+  updateInspect();
   syncSave();
   syncCsv();
 }
@@ -997,7 +1130,7 @@ function draw(dt){
   }
   stepCamera(dt,false);
   for(const v of views){
-    stage.u.uTime.value=v.run.t;aim(t,v);
+    stage.u.uTime.value=v.run.t;aim(t,v);applyInspectVisual(v);
     const a=performance.now(),[,,sw,sh]=v.scissor??v.rect;
     if(sw>0&&sh>0){stage.begin(v.tech);stage.render(v,{focus:k.clone().add(new Vector3(...v.off)),radius:far,exposure});stage.end();}
     tally(v.tech,{...(v.tech==='live'&&v.run.replayed?{}:{solve:v.run.cost}),skin:v.skinCost,draw:performance.now()-a});
@@ -1044,7 +1177,7 @@ function updateFine(){
 
 function sync(redraw=true){
   const def=scenarios[state.scene];
-  $('line').textContent=def.line+(def.movable?(touch?' Double tap':' Double click')+' the hull to hit it somewhere else.':'');
+  $('line').textContent=def.line+(def.movable?(touch?' Tap a plate to inspect it, or double tap to hit the hull there instead.':' Click a plate to inspect it, or double click to hit the hull there instead.'):(touch?' Tap a plate to inspect it.':' Click a plate to inspect it.'));
   document.querySelectorAll('#scenes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.scene===state.scene));
   document.querySelectorAll('#techniques button').forEach(b=>b.setAttribute('aria-checked',b.dataset.tech===state.tech));
   document.querySelectorAll('#pace button').forEach(b=>b.setAttribute('aria-checked',b.dataset.pace===state.pace));
@@ -1091,7 +1224,7 @@ function wire(){
   for(const [k,s] of Object.entries(scenarios)){
     const b=document.createElement('button');b.type='button';b.dataset.scene=k;b.textContent=small.matches?s.short:s.name;
     small.addEventListener('change',()=>b.textContent=small.matches?s.short:s.name);
-    b.onclick=()=>{state.scene=k;controls();restart();};$('scenes').append(b);
+    b.onclick=()=>{state.scene=k;clearInspect(false);controls();restart();};$('scenes').append(b);
   }
   for(const [k,t] of Object.entries(techniques)){
     const b=document.createElement('button');b.type='button';b.dataset.tech=k;b.setAttribute('role','radio');
@@ -1229,7 +1362,7 @@ function wire(){
   $('orbit').onchange=e=>setOrbit(e.target.checked);
   document.querySelectorAll('#cutAxis button').forEach(b=>b.onclick=()=>{if(state.cutAxis!==b.dataset.axis){state.cutAxis=b.dataset.axis;sync();}});
   $('cutDepth').oninput=e=>{state.cutDepth=+e.target.value;sync();};
-  $('quality').onchange=e=>{state.quality=e.target.value;choose();for(const k in costs)delete costs[k];restart();};
+  $('quality').onchange=e=>{state.quality=e.target.value;clearInspect(false);choose();for(const k in costs)delete costs[k];restart();};
   document.querySelectorAll('#pace button').forEach(b=>b.onclick=()=>{state.pace=b.dataset.pace;sync();});
   const toggle=()=>{if(!state.playing&&state.t>=scenarios[state.scene].end-.01){restart();return;}state.playing=!state.playing;if(state.playing)clockDigits=1;if(goal!==null&&!kept){goal=null;$('note').hidden=true;}sync();};
   $('play').onclick=toggle;$('again').onclick=()=>restart();
@@ -1252,6 +1385,7 @@ function wire(){
     else{document.body.classList.add('open');$('more').setAttribute('aria-expanded','true');layout();updateDamage(goal??state.t,true);}
   };
   $('closePanel').onclick=()=>closePanel(true);
+  $('closeInspect').onclick=()=>{clearInspect(true);$('announced').textContent='Plate inspector closed';};
   small.addEventListener('change',()=>{if(!small.matches){closePanel();updateDamage(goal??state.t,true);}});
   $('measure').onclick=measure;$('exportCsv').onclick=exportCsv;$('resetHull').onclick=resetHull;$('home').onclick=controls;$('savePng').onclick=savePng;
   document.querySelectorAll('#materials button').forEach(b=>b.onclick=()=>{if(b.getAttribute('aria-disabled')==='true')return;setMaterial(b.dataset.material);});
@@ -1260,6 +1394,9 @@ function wire(){
     if(e.ctrlKey||e.metaKey||e.altKey)return;
     if(e.key==='Escape'&&!e.defaultPrevented&&small.matches&&!document.body.classList.contains('plain')&&document.body.classList.contains('open')){
       e.preventDefault();closePanel(true);return;
+    }
+    if(e.key==='Escape'&&!e.defaultPrevented&&!document.body.classList.contains('plain')&&inspected){
+      e.preventDefault();clearInspect(true);$('announced').textContent='Plate inspector closed';return;
     }
     if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!e.defaultPrevented&&(e.target.id==='time'||(!e.target.matches('input,select,textarea')&&!e.target.isContentEditable&&!e.target.closest('[role="radiogroup"],[role="slider"]')))){
       e.preventDefault();
@@ -1304,7 +1441,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,swapCompare,damageMetric:setDamageMetric,damageCsv,exportCsv,loop:setLoop,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,swapCompare,damageMetric:setDamageMetric,damageCsv,exportCsv,loop:setLoop,inspect:(plate,tech)=>plate===undefined?(inspected&&inspectView()?inspectPlate(inspectView(),inspected.plate,metres()):null):setInspect(plate,tech),inspectAt,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();

@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -2013,6 +2013,251 @@ def loop(b):
           pl['h']>=36 and pl['sameRow'] and pl['noOverlap'] and pl['wide']==0 and rows_fn(pp)==1)
     check(f'zero page errors during loop suite ({errs})',len(errs)==0)
     pctx.close()
+def inspect(b):
+    """Click/tap hull plates to inspect live strain, tear limit, status, and distance on desktop and mobile."""
+    os.makedirs('shots',exist_ok=True)
+    errs=[]
+    rows_fn=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
+    hook="""()=>{
+      window._ic={render:0,pose:0};
+      const R=lab.stage.render.bind(lab.stage);
+      lab.stage.render=(...a)=>{window._ic.render++;return R(...a);};
+      for(const v of lab.views){
+        if(!v.skin._ih){const P=v.skin.pose.bind(v.skin);v.skin.pose=(...a)=>{window._ic.pose++;return P(...a);};v.skin._ih=1;}
+      }
+    }"""
+    # Desktop 1440x900
+    ctx=b.new_context(viewport={'width':1440,'height':900},accept_downloads=True)
+    p=ctx.new_page();note(p,'inspect-desk');p.on('pageerror',lambda e:errs.append(str(e)))
+    p.on('console',lambda m:errs.append(m.text[:300]) if m.type=='error' else None)
+    p.goto(url+'?scene=reactor&t=1.8&detail=low');p.wait_for_function('window.lab');settle(p);p.wait_for_timeout(1100)
+    p.screenshot(path='shots/inspect-desk-before.png')
+    # Drag-orbit must NOT open the inspector.
+    p.mouse.move(570,420);p.mouse.down();p.mouse.move(660,390,steps=5);p.mouse.up();p.wait_for_timeout(350)
+    check('drag-orbit does not open inspector',p.evaluate('inspector.hidden&&lab.inspect()===null'))
+    p.click('#home');p.wait_for_timeout(150)
+    # Single-click hull center (movable scene waits ~250ms so double-click can cancel).
+    p.evaluate(hook);p.evaluate('window._ic={render:0,pose:0}')
+    p.mouse.click(572,420);p.wait_for_timeout(450)
+    d1=p.evaluate("""(()=>{
+      const ir=inspector.getBoundingClientRect(),sr=scenes.getBoundingClientRect(),pr=panel.getBoundingClientRect(),fr=document.querySelector('footer').getBoundingClientRect();
+      return {
+        hidden:inspector.hidden,info:lab.inspect(),id:insId.textContent,status:insStatus.textContent,
+        zone:insZone.textContent,strain:insStrain.textContent,limit:insLimit.textContent,heat:insHeat.textContent,
+        dist:insDist.textContent,noteHidden:insNote.hidden,renders:window._ic.render,
+        noOverlap:ir.right<=pr.left+1&&ir.bottom<=fr.top+1&&ir.left>=sr.right-1,
+        wide:document.documentElement.scrollWidth-innerWidth,
+      };
+    })()""")
+    p.screenshot(path='shots/inspect-desk-live.png')
+    diff_hi=png_diff_ratio('shots/inspect-desk-before.png','shots/inspect-desk-live.png',0,1140)
+    check(f'desktop single-click opens inspector with 3D highlight ({d1["id"]}, {d1["status"]}, diff={diff_hi:.4f})',
+          not d1['hidden'] and d1['info'] is not None and d1['id'].startswith('Plate #') and
+          d1['status'] in ('Intact','Yielded','Torn','Detached') and 'Bay ' in d1['zone'] and
+          d1['strain'].endswith('%') and d1['limit'].endswith('%') and d1['heat'].endswith('%') and
+          d1['dist'].endswith(' m') and d1['noteHidden'] and d1['renders']>=1 and d1['noOverlap'] and d1['wide']==0 and diff_hi>0.0005)
+    # Yielded status stays identical across stepFwd -> stepBack (no frontier-only plastic drift).
+    p.evaluate("lab.inspect(229)")
+    p.wait_for_timeout(80)
+    y0=p.evaluate("insStatus.textContent")
+    p.click('#stepFwd');settle(p)
+    p.click('#stepBack');settle(p)
+    y1=p.evaluate("insStatus.textContent")
+    check(f'Yielded plate #230 keeps status after stepFwd/stepBack ({y0} -> {y1})',y0==y1 and y0=='Yielded')
+    # Re-select original plate before idle check.
+    p.mouse.click(572,420);p.wait_for_timeout(400)
+    # Must settle immediately back to 0 idle renders!
+    p.wait_for_timeout(700);p.evaluate('window._ic={render:0,pose:0}');p.wait_for_timeout(700)
+    idle_on=p.evaluate('({r:window._ic.render,fps:fps.textContent})')
+    check(f'paused inspector settles to 0 idle renders ({idle_on})',idle_on['r']==0 and idle_on['fps']=='–')
+    # Stepping forward & rewinding to t=0 updates inspector live.
+    p.click('#stepFwd');settle(p)
+    p.evaluate("const e=document.getElementById('time');e.value=0;e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('change'))");settle(p)
+    d0=p.evaluate('({status:insStatus.textContent,strain:insStrain.textContent,heat:insHeat.textContent})')
+    check(f'rewinding to pre-blast resets inspected plate to Intact 0.0% ({d0})',d0['status']=='Intact' and d0['strain']=='0.0%' and d0['heat']=='0%')
+    # Play briefly and verify inspector updates live while playing.
+    p.click('#play');p.wait_for_timeout(600);p.click('#play');p.wait_for_timeout(200)
+    check('inspector stays open and tracks during playback',not p.evaluate('inspector.hidden') and p.evaluate('lab.inspect()!==null'))
+    # H hides HUD + inspector + 3D highlight cleanly in Save PNG.
+    p.evaluate("const e=document.getElementById('time');e.value=220;e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('change'))");settle(p)
+    p.evaluate('document.activeElement?.blur()');p.keyboard.press('h');p.wait_for_timeout(150)
+    h_vis=p.evaluate("getComputedStyle(inspector).display")
+    with p.expect_download(timeout=15000) as dl:
+        p.evaluate('lab.savePng()')
+    dl.value.save_as('shots/inspect-plain-png.png')
+    p.keyboard.press('h');p.wait_for_timeout(150)
+    check(f'H hides inspector card ({h_vis}) and restores on second H',h_vis=='none' and p.evaluate("getComputedStyle(inspector).display!=='none'"))
+    # Escape closes inspector and returns to 0 idle renders.
+    p.keyboard.press('Escape');p.wait_for_timeout(200)
+    check('Escape closes inspector',p.evaluate('inspector.hidden&&lab.inspect()===null'))
+    p.wait_for_timeout(700);p.evaluate('window._ic={render:0,pose:0}');p.wait_for_timeout(500)
+    check('closed inspector settles to 0 idle renders',p.evaluate('window._ic.render===0'))
+    # Click plate, then click empty sky corner -> closes inspector; click plate, then click × -> closes inspector.
+    p.mouse.click(572,420);p.wait_for_timeout(400)
+    check('re-clicking hull reopens inspector',not p.evaluate('inspector.hidden'))
+    p.mouse.click(40,300);p.wait_for_timeout(400)
+    check('clicking empty background closes inspector',p.evaluate('inspector.hidden&&lab.inspect()===null'))
+    p.mouse.click(572,420);p.wait_for_timeout(400)
+    p.click('#closeInspect');p.wait_for_timeout(120)
+    check('close × button closes inspector',p.evaluate('inspector.hidden&&lab.inspect()===null'))
+    # Also click a torn plate near the blast crater and verify Torn/Detached readout + screenshot.
+    torn_pt=p.evaluate("""(()=>{
+      const v=lab.views[0],s=v.s,x=v.run.x,q=v.run.q,cam=lab.stage.camera;
+      const r=v.rect,dpr=lab.stage.dpr;
+      let best=null,bestD=1e9;
+      for(let i=0;i<s.Q;i++){
+        if(s.kind[i]!==0)continue;
+        let open=0;
+        for(let e=0;e<4;e++){const m=i*4+e,k=s.next[m];if(k>=0&&(q[m]!==q[k*4+s.nextA[m]]||q[i*4+((e+1)&3)]!==q[k*4+s.nextB[m]]))open++;}
+        if(!open)continue;
+        const n0=q[i*4]*3,n1=q[i*4+1]*3,n2=q[i*4+2]*3,n3=q[i*4+3]*3;
+        const p3=cam.position.clone().set((x[n0]+x[n1]+x[n2]+x[n3])/4,(x[n0+1]+x[n1+1]+x[n2+1]+x[n3+1])/4,(x[n0+2]+x[n1+2]+x[n2+2]+x[n3+2])/4);
+        const d=p3.distanceTo(cam.position);
+        p3.project(cam);
+        if(Math.abs(p3.x)<.85&&Math.abs(p3.y)<.75&&d<bestD){
+          const cx=(r[0]+(p3.x*.5+.5)*r[2])/dpr,cy=innerHeight-(r[1]+(p3.y*.5+.5)*r[3])/dpr;
+          if(lab.inspectAt(cx,cy)!==null&&['Torn','Detached'].includes(lab.inspect()?.status)){bestD=d;best=[cx,cy];}
+        }
+      }
+      lab.inspect(null);
+      return best;
+    })()""")
+    p.wait_for_timeout(120)
+    if torn_pt:
+        p.mouse.click(torn_pt[0],torn_pt[1]);p.wait_for_timeout(420)
+        ti_torn=p.evaluate('({status:insStatus.textContent,zone:insZone.textContent,strain:insStrain.textContent,heat:insHeat.textContent,bar:insBar.className})')
+        p.screenshot(path='shots/inspect-desk-torn.png')
+        check(f'clicking torn plate shows Torn/Detached readout ({ti_torn})',ti_torn['status'] in ('Torn','Detached') and 'seam' in ti_torn['zone'])
+    else:
+        check('found clickable torn plate near blast crater',False)
+    p.click('#closeInspect');p.wait_for_timeout(120)
+    # Double-click on movable hull still moves strike point and restarts (without opening inspector).
+    src_before=p.evaluate('[...lab.scenarios.reactor.source]')
+    p.mouse.click(640,415);p.wait_for_timeout(70);p.mouse.click(640,415);p.wait_for_timeout(400)
+    dbl=p.evaluate('({src:[...lab.scenarios.reactor.source],hid:inspector.hidden,play:lab.state.playing})')
+    check(f'double-click moves strike point and keeps inspector closed ({src_before} -> {dbl["src"]})',
+          dbl['src']!=src_before and dbl['hid'] and dbl['play'])
+    # Rigid and Bent show explanatory note and valid readout.
+    find_hull_pt="""(()=>{
+      const v=lab.views[0],r=v.rect,dpr=lab.stage.dpr;
+      for(let dy=0;dy<=180;dy+=20)for(let dx=-240;dx<=240;dx+=30){
+        for(const sy of dy?[dy,-dy]:[0]){
+          const cx=(r[0]+r[2]/2)/dpr+dx,cy=innerHeight-(r[1]+r[3]/2)/dpr+sy;
+          if(lab.inspectAt(cx,cy)!==null){lab.inspect(null);return [cx,cy];}
+        }
+      }
+      return null;
+    })()"""
+    for tech in ('rigid','bent'):
+        p.goto(url+f'?scene=reactor&tech={tech}&t=2.0&detail=low');p.wait_for_function('window.lab');settle(p)
+        pt=p.evaluate(find_hull_pt);p.wait_for_timeout(120)
+        if pt:p.mouse.click(pt[0],pt[1]);p.wait_for_timeout(400)
+        ti=p.evaluate('({hid:inspector.hidden,noteHid:insNote.hidden,note:insNote.textContent,limit:insLimit.textContent,meterHid:insMeter.hidden})')
+        check(f'{tech} shows plate readout with explanatory note ({ti["limit"]})',
+              pt is not None and not ti['hid'] and not ti['noteHid'] and tech.capitalize() in ti['note'] and ti['limit']=='–' and ti['meterHid'])
+        if tech=='bent':p.screenshot(path='shots/inspect-desk-bent.png')
+    # Compare mode (Side by side + Curtain + Swap): clicking left/right switches tech & dot, no UI overlap across desktop widths.
+    p.goto(url+'?scene=reactor&tech=live&with=bent&t=1.8&detail=low');p.wait_for_function('window.lab');settle(p)
+    p.mouse.click(286,420);p.wait_for_timeout(400)
+    cmp_a=p.evaluate('({tech:lab.inspect()?.tech,twHid:insTechWrap.hidden,swCls:insSw.className,techTxt:insTech.textContent})')
+    p.screenshot(path='shots/inspect-desk-compare.png')
+    # Check narrow desktop 960px side-by-side: card must NOT overlap #nameB!
+    p.set_viewport_size({'width':960,'height':720});p.wait_for_timeout(200)
+    ov960=p.evaluate("""(()=>{
+      const ir=inspector.getBoundingClientRect(),nb=nameB.getBoundingClientRect(),pr=panel.getBoundingClientRect();
+      const overlap=!(ir.right<=nb.left||ir.left>=nb.right||ir.bottom<=nb.top||ir.top>=nb.bottom);
+      return {overlap,inside:ir.right<=pr.left+1,ir:[Math.round(ir.left),Math.round(ir.top),Math.round(ir.right),Math.round(ir.bottom)],nb:[Math.round(nb.left),Math.round(nb.top),Math.round(nb.right),Math.round(nb.bottom)]};
+    })()""")
+    p.screenshot(path='shots/inspect-desk-960-compare.png')
+    check(f'desktop 960px side-by-side compare clears #nameB ({ov960})',not ov960['overlap'] and ov960['inside'])
+    p.set_viewport_size({'width':1440,'height':900});p.wait_for_timeout(150)
+    p.click('#swapCompare');p.wait_for_timeout(150)
+    cmp_sw=p.evaluate('({tech:lab.inspect()?.tech,swCls:insSw.className,techTxt:insTech.textContent})')
+    p.click('#compareMode button[data-mode=curtain]');p.wait_for_timeout(150)
+    p.screenshot(path='shots/inspect-desk-curtain.png')
+    check(f'Compare + Swap tracks inspected technique, label and swatch ({cmp_a} -> {cmp_sw})',
+          cmp_a['tech']=='live' and not cmp_a['twHid'] and cmp_a['swCls']=='sw a' and cmp_a['techTxt']=='Live' and
+          cmp_sw['tech']=='live' and cmp_sw['swCls']=='sw b' and cmp_sw['techTxt']=='Live')
+    # Switching detail tier clears selection cleanly (different hull structure s).
+    p.select_option('#quality','medium');p.wait_for_timeout(250)
+    check('changing detail tier clears stale plate selection',p.evaluate('inspector.hidden&&lab.inspect()===null'))
+    # Cutaway lets user inspect interior bulkheads/decks behind the cut plane!
+    p.goto(url+'?scene=reactor&cut=side&t=1.5&detail=low');p.wait_for_function('window.lab');settle(p)
+    p.mouse.click(572,420);p.wait_for_timeout(400)
+    cut_info=p.evaluate('lab.inspect()')
+    p.screenshot(path='shots/inspect-desk-cutaway.png')
+    check(f'Cutaway picks interior/rear plate cleanly ({cut_info["zone"] if cut_info else None})',cut_info is not None)
+    # Slow collision (non-movable -> instant single-click, Ship/Station zone).
+    p.goto(url+'?scene=collision&t=2.5&detail=low');p.wait_for_function('window.lab');settle(p)
+    col_pt=p.evaluate(find_hull_pt);p.wait_for_timeout(80)
+    if col_pt:p.mouse.click(col_pt[0],col_pt[1]);p.wait_for_timeout(80)
+    col_info=p.evaluate('lab.inspect()')
+    check(f'Slow collision opens immediately and labels Ship/Station ({col_info["zone"] if col_info else None})',
+          col_info is not None and (col_info['zone'].startswith('Ship · ') or col_info['zone'].startswith('Station · ')))
+    p.close();ctx.close()
+
+    # Phone portrait 390x844, 360x740 and landscape 844x390
+    pctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True,is_mobile=True)
+    pp=pctx.new_page();note(pp,'inspect-phone');pp.on('pageerror',lambda e:errs.append(str(e)))
+    pp.on('console',lambda m:errs.append(m.text[:300]) if m.type=='error' else None)
+    pp.goto(url+'?scene=reactor&t=1.8&detail=low');pp.wait_for_function('window.lab');settle(pp);pp.wait_for_timeout(500)
+    pp.touchscreen.tap(195,380);pp.wait_for_timeout(450)
+    pm=pp.evaluate("""(()=>{
+      const ir=inspector.getBoundingClientRect(),hr=document.querySelector('header').getBoundingClientRect(),
+            sr=scenes.getBoundingClientRect(),cb=closeInspect.getBoundingClientRect();
+      return {
+        hid:inspector.hidden,id:insId.textContent,status:insStatus.textContent,
+        aboveScenes:ir.bottom<=sr.top+1,belowHeader:ir.top>=hr.bottom-1,
+        closeMin:Math.min(cb.width,cb.height),wide:document.documentElement.scrollWidth-innerWidth,
+      };
+    })()""")
+    pp.screenshot(path='shots/inspect-phone-390.png')
+    check(f'phone 390x844 tap opens inspector cleanly above scenes ({pm})',
+          not pm['hid'] and pm['id'].startswith('Plate #') and pm['aboveScenes'] and pm['belowHeader'] and pm['closeMin']>=44 and pm['wide']==0 and rows_fn(pp)==2)
+    # Opening Controls sheet hides inspector cleanly; closing restores it.
+    pp.tap('#more');pp.wait_for_timeout(300)
+    check('phone 390 opening Controls hides inspector',pp.evaluate("getComputedStyle(inspector).visibility==='hidden'"))
+    pp.tap('#closePanel');pp.wait_for_timeout(300)
+    check('phone 390 closing Controls restores inspector',pp.evaluate("getComputedStyle(inspector).visibility==='visible'"))
+    # 360x740 narrow phone check
+    pp.set_viewport_size({'width':360,'height':740});pp.wait_for_timeout(200)
+    check('phone 360x740 inspector zero overflow & 2 footer rows',pp.evaluate(wide)==0 and rows_fn(pp)==2)
+    # 844x390 landscape phone check (top-right, clear of header & scenes).
+    pp.set_viewport_size({'width':844,'height':390});pp.wait_for_timeout(250)
+    pl=pp.evaluate("""(()=>{
+      const ir=inspector.getBoundingClientRect(),hr=document.querySelector('header').getBoundingClientRect(),
+            sr=scenes.getBoundingClientRect(),cb=closeInspect.getBoundingClientRect();
+      return {hid:inspector.hidden,aboveScenes:ir.bottom<=sr.top+1,clearHeader:ir.left>=hr.right-1,closeMin:Math.min(cb.width,cb.height),wide:document.documentElement.scrollWidth-innerWidth};
+    })()""")
+    pp.screenshot(path='shots/inspect-phone-844.png')
+    check(f'phone 844x390 landscape inspector fits cleanly ({pl})',
+          not pl['hid'] and pl['aboveScenes'] and pl['clearHeader'] and pl['closeMin']>=36 and pl['wide']==0 and rows_fn(pp)==1)
+    # 667x375 landscape compare: inspector clears #nameA/#nameB cleanly!
+    pp.goto(url+'?scene=reactor&tech=live&with=bent&t=1.8&detail=low');pp.wait_for_function('window.lab');settle(pp)
+    pp.set_viewport_size({'width':667,'height':375});pp.wait_for_timeout(250)
+    pp.evaluate('lab.inspect(963,"live")');pp.wait_for_timeout(120)
+    pl667=pp.evaluate("""(()=>{
+      const ir=inspector.getBoundingClientRect(),na=nameA.getBoundingClientRect(),nb=nameB.getBoundingClientRect(),hr=document.querySelector('header').getBoundingClientRect();
+      const ov=(a,b)=>!(a.right<=b.left||a.left>=b.right||a.bottom<=b.top||a.top>=b.bottom);
+      return {ovA:ov(ir,na),ovB:ov(ir,nb),ovH:ov(ir,hr),wide:document.documentElement.scrollWidth-innerWidth};
+    })()""")
+    pp.screenshot(path='shots/inspect-phone-667-compare.png')
+    check(f'phone 667x375 landscape compare clears #nameA, #nameB and header ({pl667})',
+          not pl667['ovA'] and not pl667['ovB'] and not pl667['ovH'] and pl667['wide']==0)
+    # 390x844 portrait stacked compare: inspecting bottom view moves card to top half so bottom hull stays unobstructed!
+    pp.set_viewport_size({'width':390,'height':844});pp.wait_for_timeout(250)
+    pp.evaluate('lab.inspect(963,"bent")');pp.wait_for_timeout(150)
+    ps_bot=pp.evaluate("""(()=>{
+      const ir=inspector.getBoundingClientRect(),hr=document.querySelector('header').getBoundingClientRect(),na=nameA.getBoundingClientRect();
+      return {top:inspector.classList.contains('top'),belowH:ir.top>=hr.bottom-1,aboveNameA:ir.bottom<=na.top+1};
+    })()""")
+    pp.screenshot(path='shots/inspect-phone-390-compare-bot.png')
+    check(f'phone 390x844 stacked compare moves card to top half when inspecting bottom view ({ps_bot})',
+          ps_bot['top'] and ps_bot['belowH'] and ps_bot['aboveNameA'])
+    pp.tap('#closeInspect');pp.wait_for_timeout(150)
+    check('phone tap × closes inspector',pp.evaluate('inspector.hidden&&lab.inspect()===null'))
+    check(f'zero page/console errors during inspect suite ({errs})',len(errs)==0)
+    pctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -2071,5 +2316,6 @@ with sync_playwright() as pw:
     if 'cutaway' in parts:cutaway(b)
     if 'materials' in parts:materials(b)
     if 'loop' in parts:loop(b)
+    if 'inspect' in parts:inspect(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

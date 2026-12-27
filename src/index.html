@@ -98,6 +98,7 @@
       <span><kbd>Space</kbd> play/pause</span><span title="Hold Shift for finer steps"><kbd>←/→</kbd> step<span class="sr"> (hold Shift for finer steps)</span></span>
       <span><kbd>T</kbd> first tear</span><span><kbd>R</kbd> replay</span>
       <span><kbd>O</kbd> turntable</span><span><kbd>H</kbd> hide UI</span>
+      <span><kbd>Click</kbd> inspect plate</span><span><kbd>Esc</kbd> close card</span>
     </div>
   </section>
 </aside>
@@ -113,6 +114,21 @@
   <button id="more" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
 </footer>
 <p id="note" role="status" hidden></p>
+<div id="inspector" role="region" aria-label="Plate inspector" hidden>
+  <div class="insHead">
+    <div class="insTitle"><b id="insId"></b><span id="insStatus" class="insBadge"></span></div>
+    <button id="closeInspect" type="button" aria-label="Close plate inspector" title="Close (Esc)">×</button>
+  </div>
+  <p id="insZone"><span id="insTechWrap" hidden><span id="insSw" class="sw a"></span><span id="insTech"></span> · </span><span id="insZoneText"></span></p>
+  <div id="insMeter" aria-hidden="true"><i id="insBar"></i></div>
+  <dl class="insGrid">
+    <div><dt>Strain</dt><dd id="insStrain"></dd></div>
+    <div><dt>Tear limit</dt><dd id="insLimit"></dd></div>
+    <div><dt>Heat</dt><dd id="insHeat"></dd></div>
+    <div><dt id="insDistLabel">From impact</dt><dd id="insDist"></dd></div>
+  </dl>
+  <p id="insNote" hidden></p>
+</div>
 <span id="announced" class="sr" role="status"></span>
 <script type="module" src="lab.js?v=REVISION"></script>
 </body>

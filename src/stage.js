@@ -23,7 +23,7 @@ export class Stage{
       uFire:{value:[0,1,2,3].map(()=>new T.Vector4())},uTime:{value:0},uEye:{value:new T.Vector3()},
       tShadow:{value:null},uShadow:{value:new T.Matrix4()},uShadowStep:{value:1/2048},
       tPanel:{value:plate},tCloud:{value:cloud},tMark:{value:mark},
-      uDetail:{value:1},uWave:{value:10},uSize:{value:1},uStressView:{value:0},uPlateGrid:{value:0},uPaint:{value:1},uCut:{value:new T.Vector4()},
+      uDetail:{value:1},uWave:{value:10},uSize:{value:1},uStressView:{value:0},uPlateGrid:{value:0},uPick:{value:-1},uPaint:{value:1},uCut:{value:new T.Vector4()},
       uPower:{value:new Float32Array(40).fill(1)},uGas:{value:new Float32Array(40)},
       tNode:{value:null},tCell:{value:null},tFixed:{value:null},
       uStreak:{value:.05},uPixel:{value:new T.Vector2()},uRight:{value:new T.Vector3()},uUp:{value:new T.Vector3()},
@@ -122,6 +122,7 @@ export class Stage{
     this.sky.render(R);R.render(this.stars,camera);
     const fx=view.effects;
     R.render(view.model.scene,camera);
+    if(view.outline?.visible)R.render(view.outline.scene,camera);
     const bare=u.uStressView.value>.5;      // strain alone, without sparks and gas
     if(!bare)R.render(view.solids,camera);
     // Gas in fewer pixels, cut against the depth of the hull

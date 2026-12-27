@@ -30,6 +30,7 @@ export class Sim{
     this.a=new Int32Array(B);this.b=new Int32Array(B);
     this.L=new Float64Array(B);this.L0=new Float64Array(B);
     this.y=new Float64Array(B);this.y0=new Float64Array(B);this.tear=new Float64Array(B);this.soft=new Float64Array(B);
+    this.yieldAt=new Float32Array(Q).fill(-1);
     const x=s.rest,hh=step*step;
     const dist=(a,b)=>Math.hypot(x[a*3]-x[b*3],x[a*3+1]-x[b*3+1],x[a*3+2]-x[b*3+2]);
     for(let i=0;i<Q;i++){
@@ -45,6 +46,7 @@ export class Sim{
         this.tear[n]=1+(j<4?.2:.34)*ductility*(.7+.6*this.r());
       }
     }
+    this.tear0=Float64Array.from(this.tear);
     // Bending: a bar over each seam, from the far edge of one plate to the next.
     const bends=[],seen=new Set();
     for(let i=0;i<Q;i++)for(let e=0;e<4;e++){
@@ -121,11 +123,12 @@ export class Sim{
         // Work hardening first, then a neck forms and the bar gives way.
         y[i]=y0[i]*(e<.05?1+e*9:Math.max(.4,1.45-(e-.05)*5));
         L[i]=r;C=lim;
+        const qid=i/6|0;if(this.yieldAt[qid]<0)this.yieldAt[qid]=this.time+step;
         if(r>L0[i]*tear[i])this.torn.push(i);
       }else if(C<-lim){
         const e=1-r/L0[i];
         // A plate carries little once it has buckled, until it is packed solid.
-        if(e<.72){r+=C+lim;L[i]=r;y[i]=y0[i]*(e<.45?Math.max(.38,1-e*4):.38+(e-.45)*9);}
+        if(e<.72){r+=C+lim;L[i]=r;y[i]=y0[i]*(e<.45?Math.max(.38,1-e*4):.38+(e-.45)*9);const qid=i/6|0;if(this.yieldAt[qid]<0)this.yieldAt[qid]=this.time+step;}
         C=-lim;
       }
       const wa=w[m],wb=w[o],al=soft[i];
