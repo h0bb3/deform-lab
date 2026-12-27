@@ -1,12 +1,14 @@
-import {Raycaster,Vector2,Vector3,Triangle,BufferGeometry,BufferAttribute,LineLoop,RawShaderMaterial,Scene,GLSL3} from 'three';
+import {Raycaster,Vector2,Vector3,Triangle,Sphere,BufferGeometry,BufferAttribute,LineLoop,RawShaderMaterial,Scene,GLSL3} from 'three';
 import {KIND} from './structure.js';
 import {clamp} from './util.js';
+import {cuts} from './shaders.js';
 
 const pairs=[[0,1],[1,2],[2,3],[3,0],[0,2],[1,3]];
 export const kindNames=['Outer hull','Deck','Keel web','Bulkhead','End cap'];
 
 const _ray=new Raycaster(),_ndc=new Vector2(),_hit=new Vector3(),_bary=new Vector3();
 const _v0=new Vector3(),_v1=new Vector3(),_v2=new Vector3(),_v3=new Vector3();
+const _core=new Sphere();
 
 function dist3(x,a,b){
   const dx=x[a*3]-x[b*3],dy=x[a*3+1]-x[b*3+1],dz=x[a*3+2]-x[b*3+2];
@@ -42,30 +44,36 @@ export function nodeAtTime(sim,node,t){
 
 // Raycast against the currently deformed plate quads of a view, honoring
 // both bay visibility (matching Model.show) and GPU Cutaway clipping.
-export function pickPlate(view,camera,ndcX,ndcY,cut=[0,0,0,0],near=6){
+export function pickPlate(view,camera,ndcX,ndcY,cut=[0,0,0,0],near=6,shellOnly=false){
   const {s,run,skin}=view,x=run.x,q=run.q,rest=s.rest,rq=s.quads,Q=s.Q;
   _ray.setFromCamera(_ndc.set(ndcX,ndcY),camera);
   const ray=_ray.ray,orig=ray.origin,minD2=near*near;
   const cutOn=cut[0]*cut[0]+cut[1]*cut[1]+cut[2]*cut[2]>.5;
+  const radius=run.well?.cut(run.t)??0;
   const see=new Uint8Array(s.bays);
   if(cutOn)see.fill(1);
   else if(skin?.bays){
     for(let b=0;b<s.bays;b++)if(skin.bays[b])for(let k=b-1;k<=b+1;k++)if(k>=0&&k<s.bays)see[k]=1;
   }
   const clipped=(i,ia,ib,ic,va,vb,vc)=>{
-    if(!cutOn)return false;
+    if(!cutOn&&!radius)return false;
     Triangle.getBarycoord(_hit,va,vb,vc,_bary);
     if(!Number.isFinite(_bary.x))return false;
     const ra=rq[i*4+ia]*3,rb=rq[i*4+ib]*3,rc=rq[i*4+ic]*3;
     const rx=_bary.x*rest[ra]+_bary.y*rest[rb]+_bary.z*rest[rc];
     const ry=_bary.x*rest[ra+1]+_bary.y*rest[rb+1]+_bary.z*rest[rc+1];
     const rz=_bary.x*rest[ra+2]+_bary.y*rest[rb+2]+_bary.z*rest[rc+2];
-    return rx*cut[0]+ry*cut[1]+rz*cut[2]>cut[3];
+    return rx*cut[0]+ry*cut[1]+rz*cut[2]>cut[3]||radius>0&&run.well.contains(rx,ry,rz,radius);
   };
   let best=null,bestD2=Infinity;
+  if(run.well){
+    _core.center.fromArray(run.well.source);
+    _core.radius=run.well.core(run.t,cut);
+    if(_core.radius>.1&&ray.intersectSphere(_core,_hit))bestD2=_hit.distanceToSquared(orig);
+  }
   for(let i=0;i<Q;i++){
     const kind=s.kind[i];
-    if(kind!==KIND.shell&&kind!==KIND.cap&&!see[s.bay[i]])continue;
+    if(kind!==KIND.shell&&kind!==KIND.cap&&(shellOnly||!see[s.bay[i]]))continue;
     const o=i*4,n0=q[o]*3,n1=q[o+1]*3,n2=q[o+2]*3,n3=q[o+3]*3;
     _v0.set(x[n0],x[n0+1],x[n0+2]);_v1.set(x[n1],x[n1+1],x[n1+2]);
     _v2.set(x[n2],x[n2+1],x[n2+2]);_v3.set(x[n3],x[n3+1],x[n3+2]);
@@ -102,7 +110,7 @@ export function inspectPlate(view,plate,metresLen=1200){
   const hitTime=run.sim?.firstHit??run.contact??Infinity;
   const origin=hitAt&&t>=hitTime?hitAt:def.source;
   const distance=Math.hypot(cx-origin[0],cy-origin[1],cz-origin[2])*(metresLen/1200);
-  const distLabel=def.short==='Blast'?'From blast':def.short==='Twist'?'From source':'From impact';
+  const distLabel=run.well?'From well':def.short==='Blast'?'From blast':def.short==='Twist'?'From source':'From impact';
 
   // Per-bar strain, yield check, and immutable initial tear limit (tear0).
   // When in tension, report strain and tear limit from the same governing bar
@@ -186,10 +194,14 @@ export function inspectPlate(view,plate,metresLen=1200){
     note='Rigid pre-cut blocks — switch to Live plates or Baked for strain and fracture.';
   }
 
+  const consumed=run.well&&run.well.outer[plate]<run.well.cut(t);
+  if(consumed){
+    status='Consumed';statusKey='detached';note='The whole plate has fallen into the well. Rewind to inspect it.';
+  }
   return {
     index:plate,id:plate+1,total:s.Q,tech,kind,kindLabel,bodyLabel,bay,zone,hasSim,bent:Boolean(run.bent),
     strain,stretch,compress,tearLimit,tearRatio,yieldLimit,yielded,
-    tornSeams,openSeams,joinedSeams,heat,distance,distLabel,status,statusKey,note,
+    tornSeams,openSeams,joinedSeams,heat,distance,distLabel,status,statusKey,note,consumed,
     section:run.chunkOf?run.chunkOf[plate]+1:null,
   };
 }
@@ -206,17 +218,17 @@ void main(){
   gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
 }`;
 const outlineFrag=`precision highp float;
-uniform vec4 uCut;
+${cuts}
 uniform vec3 uColor;
 in vec3 vRest;
 out vec4 o;
 void main(){
-  if(dot(uCut.xyz,uCut.xyz)>.5&&dot(vRest,uCut.xyz)>uCut.w)discard;
+  if(clipped(vRest))discard;
   o=vec4(uColor,1.);
 }`;
 
 export class PlateOutline{
-  constructor(uCut){
+  constructor(uCut,uWell){
     this.pos=new Float32Array(VERTS*3);
     this.rest=new Float32Array(VERTS*3);
     const g=this.geometry=new BufferGeometry();
@@ -225,7 +237,7 @@ export class PlateOutline{
     this.uColor={value:new Vector3(.45,.94,1.)};
     this.material=new RawShaderMaterial({
       glslVersion:GLSL3,vertexShader:outlineVert,fragmentShader:outlineFrag,
-      uniforms:{uCut,uColor:this.uColor},depthTest:true,depthWrite:false,
+      uniforms:{uCut,uWell,uColor:this.uColor},depthTest:true,depthWrite:false,
     });
     this.line=new LineLoop(g,this.material);
     this.line.frustumCulled=false;

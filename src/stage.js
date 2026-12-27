@@ -24,7 +24,7 @@ export class Stage{
       tShadow:{value:null},uShadow:{value:new T.Matrix4()},uShadowStep:{value:1/2048},
       tPanel:{value:plate},tCloud:{value:cloud},tMark:{value:mark},
       uDetail:{value:1},uWave:{value:10},uSize:{value:1},uStressView:{value:0},uPlateGrid:{value:0},uPick:{value:-1},uPaint:{value:1},uCut:{value:new T.Vector4()},
-      uPower:{value:new Float32Array(40).fill(1)},uGas:{value:new Float32Array(40)},
+      uPower:{value:new Float32Array(40).fill(1)},uGas:{value:new Float32Array(40)},uWell:{value:new T.Vector4(0,0,0,0)},
       tNode:{value:null},tCell:{value:null},tFixed:{value:null},
       uStreak:{value:.05},uPixel:{value:new T.Vector2()},uRight:{value:new T.Vector3()},uUp:{value:new T.Vector3()},
       tDepth:{value:null},uNearFar:{value:new T.Vector2(near,far)},uView:{value:new T.Vector2()},uRect:{value:new T.Vector4(0,0,1,1)},
@@ -110,6 +110,9 @@ export class Stage{
     u.uUnproject.value.multiplyMatrices(camera.matrixWorld,camera.projectionMatrixInverse);
     u.uPixel.value.set(2/w,2/h);u.uPoint.value=Math.max(1,h/700);
     view.model.bind(u);
+    const {well,t}=view.run;
+    if(well)u.uWell.value.set(...well.source,well.cut(t));
+    else u.uWell.value.set(0,0,0,0);
     // Sun shadows
     const s=this.sunCamera,k=radius;
     s.left=s.bottom=-k;s.right=s.top=k;s.near=1;s.far=k*4;
@@ -120,14 +123,20 @@ export class Stage{
     // Hull, plates and sparks
     R.setRenderTarget(this.full);R.clear();
     this.sky.render(R);R.render(this.stars,camera);
-    const fx=view.effects;
     R.render(view.model.scene,camera);
     if(view.outline?.visible)R.render(view.outline.scene,camera);
+    if(well){
+      const radius=well.core(t,u.uCut.value.toArray());
+      if(radius>.1){
+        view.horizon.scene.scale.setScalar(radius);
+        R.render(view.horizon.scene,camera);
+      }
+    }
     const bare=u.uStressView.value>.5;      // strain alone, without sparks and gas
     if(!bare)R.render(view.solids,camera);
     // Gas in fewer pixels, cut against the depth of the hull
     u.tDepth.value=this.full.depthTexture;u.uView.value.set(this.half.width,this.half.height);
-    R.setRenderTarget(this.half);R.setClearColor(0,0);R.clear();if(!bare)R.render(view.gas,camera);void fx;
+    R.setRenderTarget(this.half);R.setClearColor(0,0);R.clear();if(!bare)R.render(view.gas,camera);
     this.merge.material.uniforms.tScene.value=this.full.texture;this.merge.material.uniforms.tPuff.value=this.half.texture;
     R.setRenderTarget(this.sum);this.merge.render(R);
     // Glare

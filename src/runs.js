@@ -10,6 +10,7 @@ export class LiveRun{
     const sim=this.sim=new Sim(s,{strength:params.strength,ductility:params.ductility});
     place(def,s,params.energy,sim.x,sim.v);sim.p.set(sim.x);
     this.gas=def.build(sim,params);
+    this.well=sim.well;
     this.p=this.gas?Float32Array.from(this.gas.p):null;
     this.damageRef=spreadRef(s,sim.x);this.history=[];this._headTick=-1;this._headSample=null;
     this.tape=[];this.ticks=0;this.x=new Float64Array(sim.cap*3);this.q=sim.q;this.N=sim.N;this.origin=sim.origin;this.heat=new Float32Array(sim.cap);
@@ -20,7 +21,7 @@ export class LiveRun{
     tape.push({t,N:sim.N,x:Float32Array.from(sim.x.subarray(0,sim.N*3)),heat:Uint8Array.from(sim.heat.subarray(0,sim.N),h=>h*255),
       p:gas?Float32Array.from(gas.p):null,
       tears:sim.tears,q:last&&last.tears===sim.tears?last.q:sim.s.N*3<65536?Uint16Array.from(sim.q):Int32Array.from(sim.q)});
-    const d=this.ticks?measureDamage(this.s,sim.x,sim.q,this.damageRef,sim.tears):{tears:0,strain:0,meanStrain:0,spread:1};
+    const d=this.ticks?measureDamage(this.s,sim.x,sim.q,this.damageRef,sim.tears,false,this.well,t):{tears:0,strain:0,meanStrain:0,spread:1};
     this.history.push({t,...d});
   }
   headDamage(){
@@ -28,7 +29,7 @@ export class LiveRun{
     if(this.ticks%this.every===0)return this.history[this.history.length-1];
     if(this._headTick!==this.ticks){
       this._headTick=this.ticks;
-      this._headSample={t:this.ticks*step,...measureDamage(this.s,this.sim.x,this.sim.q,this.damageRef,this.sim.tears)};
+      this._headSample={t:this.ticks*step,...measureDamage(this.s,this.sim.x,this.sim.q,this.damageRef,this.sim.tears,false,this.well,this.ticks*step)};
     }
     return this._headSample;
   }
@@ -156,6 +157,7 @@ export class Story{
     this.flash=all.length?all[0][0]:0;
   }
   hit(t){
+    if(this.run.well)return [this.run.well.core(t)*.32,this.def.source];
     if(this.def.name==='Broken back'&&t>0&&t<4)return [150*Math.exp(-t/.25)+14*Math.exp(-t/1.3),this.def.source.map((v,i)=>i?v*1.25:v)];
     const p=this.run.sim?.hitAt??this.run.hitAt,h=this.run.sim?.firstHit??this.run.contact;
     if(this.def.hulls.length>1&&p&&t>h){const a=t-h;return [(26*Math.exp(-a/3.5))*(.6+.4*Math.sin(t*37)*Math.sin(t*61)),p];}

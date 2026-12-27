@@ -12,6 +12,8 @@ const V=(...a)=>new Vector3(...a);
 export class ChunkRun{
   constructor(s,def,{energy=1,strength=1,bent=false,seed='chunks'}){
     this.s=s;this.def=def;this.bent=bent;this.end=def.end;this.energy=energy;
+    this.well=def.makeWell?.(s,energy);
+    if(this.well)this.flex=Math.pow(energy/(bent?strength:1),.25);
     const r=this.r=random(seed+def.name),hulls=s.hulls;
     this.parts=[];this.chunkOf=new Int16Array(s.Q);
     hulls.forEach((h,b)=>{
@@ -70,7 +72,13 @@ export class ChunkRun{
       g.bendAxis=V(0,r.range(-1,1),r.range(-1,1)).normalize();
       g.bend=r.range(.5,1)*(r()<.5?-1:1)*Math.min(1.4,energy)*1.1e-3/Math.sqrt(strength);
       g.wring=r.range(-1,1)*1.5e-3*Math.min(1.5,energy)/Math.sqrt(strength);
-      if(bent&&def.glide){
+      if(this.well){
+        // Even the stiff blocks fall towards the well. Only Bent can yield
+        // within a section, and only Bent depends on material strength.
+        const k=this.flex,m=def.glide(g.center,r);
+        g.drift.set(...m.v).multiplyScalar(k);
+        g.axis.set(...m.w);g.spin=g.axis.length()*k;g.axis.normalize();
+      }else if(bent&&def.glide){
         const k=Math.sqrt(energy/strength),m=def.glide(def.short==='Blast'?g.center:V(middle(g.col),g.center.y,g.center.z),r);
         g.pivot=def.short==='Blast'?g.center:V(middle(g.col),0,0);g.arm=g.center.clone().sub(g.pivot);
         g.drift.set(...m.v).multiplyScalar(k);const w=Math.hypot(...m.w)||1e-6;g.axis.set(...m.w).divideScalar(w);g.spin=w*k;
@@ -130,7 +138,11 @@ export class ChunkRun{
     }
     for(const g of parts){
       const a=Math.max(0,t-g.start);
-      if(bent){
+      if(this.well){
+        const k=smooth(a,0,1.35)+.052*Math.max(0,a-1.35);
+        g.rot.setFromAxisAngle(g.axis,g.spin*k);
+        g.pos.copy(g.center).addScaledVector(g.drift,k);
+      }else if(bent){
         // Heavy: it gathers way over a second instead of jumping.
         const k=a-.9*(1-Math.exp(-a/.9));
         g.rot.setFromAxisAngle(g.axis,g.spin*k);g.pos.copy(g.arm).applyQuaternion(g.rot).add(g.pivot).addScaledVector(g.drift,k);
@@ -150,6 +162,7 @@ export class ChunkRun{
       let X=rest[o]-c.x,Y=rest[o+1]-c.y,Z=rest[o+2]-c.z;
       const age=at-g.start;
       heat[i]=edge[i]<2&&age>0?Math.exp(-age/2.6)*(this.def.short==='Blast'?.95:.5):0;
+      if(this.well)heat[i]*=Math.exp(-g.dist*g.dist/60000);
       if(bent){
         const f=this.shape(rest,o,g,at,edge[i],X,Y,Z,src);X=f[0];Y=f[1];Z=f[2];
       }
@@ -186,11 +199,11 @@ export class ChunkRun{
         tau+=h;
         if(tau>=at-.05)break;
         this.evalPose(tau);
-        this.history.push({t:tau,...measureDamage(this.s,this.x,this.q,this.damageRef,0,!this.bent)});
+        this.history.push({t:tau,...measureDamage(this.s,this.x,this.q,this.damageRef,0,!this.bent,this.well,tau)});
       }
       this.evalPose(at);
     }
-    const d={t:at,...measureDamage(this.s,this.x,this.q,this.damageRef,0,!this.bent)};
+    const d={t:at,...measureDamage(this.s,this.x,this.q,this.damageRef,0,!this.bent,this.well,at)};
     this._cur=d;
     if(at>this.maxSampled){
       if(at>=this.maxSampled+stepT||at>=this.end-1e-3||this.history.length===1){
@@ -208,6 +221,10 @@ export class ChunkRun{
   }
   shape(rest,o,g,t,edge,X,Y,Z,src){
     const wx=rest[o]-src[0],wy=rest[o+1]-src[1],wz=rest[o+2]-src[2],d=Math.hypot(wx,wy,wz);
+    if(this.well){
+      const k=.48*this.flex*smooth(t,.06,1.25)*(1-smooth(d/this.well.radius,.45,1.48));
+      return [X-k*(wx-.24*wz),Y-k*wy,Z-k*(wz+.24*wx)];
+    }
     const near=this.frames?clamp((t-(this.contact??99))*.5,0,1)*Math.exp(-g.dist/500):1;
     const ramp=smooth(t-(this.frames?(g.start??99):d/520),0,1.9)*(this.frames?near*.8:1);
     if(ramp<=0)return [X,Y,Z];

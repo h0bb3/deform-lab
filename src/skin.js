@@ -27,10 +27,12 @@ export class Skin{
   }
   reset(){this.wasOpen.fill(0);this.bays.fill(0);this.opened.length=0;}
   // x: positions, q: the four nodes of every plate, origin: node before tears
-  pose({x,q,N,origin,heat,scorch}){
+  pose({x,q,N,origin,heat,scorch,well,t}){
     const {s,D,n,es,ex,inv,len,nodes}=this,rest=s.rest,Q=s.Q;
+    const cut=well?.cut(t)??0;
     D.fill(0,0,N*9);n.fill(0,0,N);es.fill(0,0,N);ex.fill(0,0,N);
     for(let i=0;i<Q;i++){
+      if(cut&&well.outer[i]<cut)continue;
       const o=i*4,na=q[o],nb=q[o+1],nc=q[o+2],nd=q[o+3],a=na*3,b=nb*3,c=nc*3,d=nd*3,k=i*9;
       const ux=(x[b]+x[c]-x[a]-x[d])*.5,uy=(x[b+1]+x[c+1]-x[a+1]-x[d+1])*.5,uz=(x[b+2]+x[c+2]-x[a+2]-x[d+2])*.5;
       const vx=(x[d]+x[c]-x[a]-x[b])*.5,vy=(x[d+1]+x[c+1]-x[a+1]-x[b+1])*.5,vz=(x[d+2]+x[c+2]-x[a+2]-x[b+2])*.5;
@@ -56,19 +58,22 @@ export class Skin{
       }
       nodes[g+12]=es[i]*k;nodes[g+13]=ex[i]*k;nodes[g+14]=heat?heat[i]:0;nodes[g+15]=scorch?scorch[o/3]:0;
     }
-    this.rims(x,q);
+    this.rims(x,q,well,cut);
   }
   // How far each plate's rim has parted from its neighbour, at both ends.
-  rims(x,q){
+  rims(x,q,well,cut){
     const {s,amp,cells,wasOpen}=this,Q=s.Q,next=s.next,A=s.nextA,B=s.nextB;
     this.bays.fill(0);
+    // The mouth can expose a bay before its first open seam.
+    if(cut)for(let b=0;b<s.bays;b++)if(well.bayReach[b]<cut)this.bays[b]=1;
     for(let i=0;i<Q;i++){
       const g=i*12,o=i*4;
+      if(cut&&well.outer[i]<cut){cells[g]=-1;continue;}
       cells[g]=q[o];cells[g+1]=q[o+1];cells[g+2]=q[o+2];cells[g+3]=q[o+3];
       for(let e=0;e<4;e++){
         const m=o+e,k=next[m];
         let u=0,v=0;
-        if(k>=0){
+        if(k>=0&&!(cut&&well.outer[k]<cut)){
           const a=q[m],b=q[k*4+A[m]],c=q[o+((e+1)&3)],d=q[k*4+B[m]];
           if(a!==b)u=gap(x,a*3,b*3);
           if(c!==d)v=gap(x,c*3,d*3);

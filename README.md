@@ -4,7 +4,7 @@ How does a kilometre of ship come apart? Not like a box of bricks. This page let
 
 **[Open the lab](https://h0bb3.github.io/deform-lab/)** (WebGL 2, desktop or phone)
 
-Four things happen to the hull: a reactor blast, a broken back, a runaway drive and a slow collision. Four techniques play them:
+Try a reactor blast, a broken back, a runaway drive, a slow collision or a [gravity well](https://h0bb3.github.io/deform-lab/?scene=well). Four techniques play each scene.
 
 | | |
 |---|---|
@@ -14,6 +14,8 @@ Four things happen to the hull: a reactor blast, a broken back, a runaway drive 
 | **Live plates** | Up to 4,956 plates that stretch, buckle and tear, solved as you watch |
 
 Drag to turn, scroll or pinch to come closer. Click or tap a plate to inspect its live strain, tear limit, heat, status and distance from impact (`Esc` closes). Double click the hull to hit it somewhere else. Space pauses, R replays, T jumps to the first tear, H hides the controls.
+
+In **Gravity well**, a short pull twists the plating around a black hole. [Pause during the pull](https://h0bb3.github.io/deform-lab/?scene=well&t=1.2) or [look inside the cavity](https://h0bb3.github.io/deform-lab/?scene=well&cut=side-30&plates=1&t=2.6). Move the well by double-clicking or double-tapping the hull. Energy changes the pull and the size of the bite. This is a fictional load on the ship. Live and Baked solve the tears, while Rigid and Bent use pre-cut sections.
 
 Press **O** or tick *Turntable* in *View* to circle the hull, even while paused. A full turn takes 30 seconds. Drag, zoom or choose a camera angle to stop. [Try a paused cutaway](https://h0bb3.github.io/deform-lab/?cut=side&orbit=1&t=1.5). With reduced motion enabled, press **O** to start the turn yourself.
 

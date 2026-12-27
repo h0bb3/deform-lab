@@ -89,6 +89,24 @@ export class Sim{
       this.tick();
     }
   }
+  // Retire a complete plate without renumbering the tape. Remove its corners
+  // from the fans too, so a later split cannot weld a vanished plate back on.
+  consume(i){
+    this.a.fill(-1,i*6,i*6+6);
+    for(const k of this.near[i])this.ba[k]=-1;
+    for(let o=i*4;o<i*4+4;o++){
+      const n=this.q[o],start=n*maxFan,end=start+this.fans[n];
+      for(let j=start;j<end;j++)if(this.fan[j]===o){
+        this.fan[j]=this.fan[end-1];this.fans[n]--;break;
+      }
+      if(this.fans[n]){
+        this.m[n]-=this.s.quadMass[i]/4;this.w[n]=1/this.m[n];
+      }else{
+        this.m[n]=this.w[n]=0;
+        this.v.fill(0,n*3,n*3+3);
+      }
+    }
+  }
   tick(){
     const {x,p,v,f,w,N}=this,h=step;
     f.fill(0,0,N*3);
@@ -112,7 +130,7 @@ export class Sim{
     const back=this.sweep++&1;
     for(let n=0;n<B;n++){
       const i=back?B-1-n:n;
-      if(L0[i]<1e-6)continue;
+      if(L0[i]<1e-6||a[i]<0)continue;
       const m=a[i],o=b[i],j=m*3,k=o*3;
       const dx=x[k]-x[j],dy=x[k+1]-x[j+1],dz=x[k+2]-x[j+2];
       const l=Math.sqrt(dx*dx+dy*dy+dz*dz)+1e-9;
@@ -221,6 +239,7 @@ export class Sim{
       for(let j=0;j<6;j++){a[i*6+j]=this.q[i*4+pairs[j][0]];b[i*6+j]=this.q[i*4+pairs[j][1]];}
     }
     for(const i of dirty)for(const k of this.near[i]){
+      if(this.ba[k]<0)continue;
       const [m,c,o,d,e]=this.bend[k];
       const A=this.q[m*4+(e&3)]===this.q[o*4+this.s.nextA[e]],Z=this.q[m*4+((e&3)+1)%4]===this.q[o*4+this.s.nextB[e]];
       if(A&&Z){this.ba[k]=this.q[m*4+c];this.bb[k]=this.q[o*4+d];}

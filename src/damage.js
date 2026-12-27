@@ -44,12 +44,13 @@ export function measureSpread(s,x,ref){
   return Math.sqrt(a)/ref.wide;
 }
 
-export function measureDamage(s,x,q,ref,tears=0,skipStrain=false){
+export function measureDamage(s,x,q,ref,tears=0,skipStrain=false,well,t){
   const spread=measureSpread(s,x,ref);
   if(skipStrain)return {tears,strain:0,meanStrain:0,spread};
-  const len=plateLengths(s),Q=s.Q;
+  const len=plateLengths(s),Q=s.Q,cut=well?.cut(t)??0;
   let peak=0,sum=0,count=0;
   for(let i=0;i<Q;i++){
+    if(cut&&well.outer[i]<cut)continue;
     const lu=len[i*2],lv=len[i*2+1];
     if(lu<1e-6||lv<1e-6)continue;
     const o=i*4,a=q[o]*3,b=q[o+1]*3,c=q[o+2]*3,d=q[o+3]*3;

@@ -1,8 +1,9 @@
 import {KIND} from './structure.js';
 import {Gas} from './gas.js';
+import {Well} from './well.js';
 import {smooth,random} from './util.js';
 
-// Four ways to die. Each sets the hulls in place, gives the live solver its
+// Each scenario sets the hulls in place, gives the live solver its
 // forces and tells the simpler techniques where the damage starts.
 const turn=(yaw,pitch=0)=>{const c=Math.cos(yaw),s=Math.sin(yaw),k=Math.cos(pitch),z=Math.sin(pitch);
   return (x,y,w)=>{const a=x*k-y*z,b=x*z+y*k;return [a*c+w*s,b,-a*s+w*c];};};
@@ -105,6 +106,25 @@ export const scenarios={
     build(sim){
       sim.glow=.42;
       sim.touch=reachOf(sim.s,2);
+      return null;
+    },
+  },
+  well:{
+    name:'Gravity well',short:'Well',movable:true,
+    line:'A black hole latches onto the hull. Plates curl inward and bulkheads shear. Gas vents as the well fades.',
+    hulls:[{design:'ship'}],source:[-86,35,110],
+    end:9,camera:{yaw:.42,pitch:.32,dist:1360,target:[-40,0,0]},
+    pace:[[-1.2,1],[-.12,.85],[.18,.32],[1.35,.38],[2.5,.58],[4,1]],
+    glide(c,r){
+      const x=this.source[0]-c.x,y=this.source[1]-c.y,z=this.source[2]-c.z;
+      const d=Math.hypot(x,y,z),k=Math.exp(-d*d/(190*190)),v=k*56/(d+30);
+      return {v:[x*v,y*v,z*v],w:[r.range(-.16,.16)*k,.19*k,-x*v*.004]};
+    },
+    makeWell(s,energy){return new Well(s,this.source,energy);},
+    build(sim,{energy}){
+      const well=sim.well=this.makeWell(sim.s,energy);
+      sim.glow=.83;
+      sim.fields.push((s,h)=>well.apply(s,h));
       return null;
     },
   },

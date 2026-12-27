@@ -53,6 +53,18 @@ export class Effects{
     const r=this.r;
     this.put(this.puffs,{a:[...p,t],b:[...v,life],c:[size,grow,dense,kind],d:[r(),r.range(-.12,.12)]});
   }
+  // Captured scraps have a finite flight time instead of a cooling rate.
+  accrete(p,t,well){
+    const r=this.r,[x,y,z]=p.map((a,i)=>a-well.source[i]),d=Math.hypot(x,y,z);
+    if(d<well.core(t)||d>well.radius*1.65)return;
+    const life=r.range(.42,.85),v=[z*.72,-y*.15,-x*.72];
+    if(r()<.48){
+      this.put(this.plates,{a:[...p,t],b:[...v,-life],c:[r()-.5,r()-.5,r()-.5,r.range(-4,4)],
+        d:[r.range(4,11),.18,r.range(.55,2),r()]});
+    }
+    const f=r.range(.4,.8);
+    this.spark(p,[x,y,z].map((e,i)=>-e/f+v[i]*.32),t,f,.48,.86);
+  }
   // A seam opens at p, moving with v. out: away from the hull. power: 0..1
   // how much gas is waiting behind it.
   tear(p,v,out,t,power,hot,burning){
@@ -88,4 +100,58 @@ export class Effects{
       this.spark([...p],d.map((e,m)=>e*s+v[m]),t+.12+r()*.9,r.range(2,7),r.range(.4,1.3),r.range(.7,1.2));
     }
   }
+}
+
+// The horizon writes real depth. The inclined disc can pass in front of it,
+// behind it, or behind the hull as the camera moves. All animation uses the
+// displayed time, including on the baked tape and in a still capture.
+export class WellEffect{
+  constructor(uniforms,well){
+    this.scene=new T.Scene();
+    this.scene.position.set(...well.source);
+    const vertexShader=`
+      precision highp float;
+      uniform mat4 modelMatrix,viewMatrix,projectionMatrix;
+      in vec3 position;
+      out vec3 local,world;
+      void main(){
+        local=position;
+        world=(modelMatrix*vec4(position,1.)).xyz;
+        gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+      }`;
+    const add=(geometry,shader,opts={})=>{
+      const fragmentShader=`
+        precision highp float;
+        uniform vec3 uEye;
+        uniform float uTime;
+        uniform sampler2D tCloud;
+        in vec3 local,world;
+        out vec4 o;
+        void main(){${shader}}`;
+      const mesh=new T.Mesh(geometry,new T.RawShaderMaterial({glslVersion:T.GLSL3,vertexShader,fragmentShader,uniforms,...opts}));
+      this.scene.add(mesh);return mesh;
+    };
+    add(new T.SphereGeometry(1,80,48),`
+      vec3 n=normalize(local);
+      float mu=max(0.,dot(n,normalize(uEye-world)));
+      float edge=exp(-mu*mu*19.);
+      float angle=atan(n.y,n.x+1e-6);
+      float strand=.68+.32*sin(4.*angle+2.*uTime+mu*13.);
+      vec3 c=vec3(9.,3.8,1.3)*edge*strand+vec3(.44,.07,.015)*exp(-mu*mu*5.);
+      o=vec4(c,1.);`);
+    const disc=add(new T.PlaneGeometry(5,5),`
+      float r=max(length(local.xy),.001);
+      float a=atan(local.y,local.x+1e-6)/6.283185;
+      float u=a+.22*uTime/max(1.,r*r)+r*.14;
+      vec3 gas=texture(tCloud,vec2(u,r*.96)).rgb;
+      float fine=texture(tCloud,vec2(2.*u,r*3.1)).g;
+      float d=r+.052*(gas.b-.5);
+      float band=smoothstep(.98,1.09,d)*(1.-smoothstep(1.1,2.4,d));
+      float wisps=pow(.4*gas.r+.26*gas.g+.34*fine,2.);
+      float light=(.93-.48*local.x/r)*(.14+3.1*wisps);
+      vec3 c=mix(vec3(6.,3.35,1.35),vec3(1.8,.29,.045),smoothstep(1.05,1.74,d));
+      o=vec4(c*band*light,1.);`,{transparent:true,side:T.DoubleSide,depthWrite:false,blending:T.AdditiveBlending});
+    disc.rotation.set(-1.42,.14,.12);
+  }
+  dispose(){for(const m of this.scene.children){m.geometry.dispose();m.material.dispose();}}
 }

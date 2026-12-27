@@ -10,8 +10,11 @@ A visual testbed, kept apart from Armada on purpose. **Never change the Armada r
 - Changing the comparison (*Compare with* or its list) keeps the moment, and pause or play. Replay, a new scene, technique or load starts over.
 - Sharing uses URL query parameters (`scene`, `tech`, `with`, `wipe`, `size`, `strength`, `ductility`, `energy`, `speed`, `pace`, `stress`, `plates`, `cut`, `loop`, `orbit`, `detail`, `at`, `t`). Opening a link with `t` starts paused and solves all views to `goal` with `kept = true` (`slowed/60` steps) so both techniques land on the same moment with playback-matched effects.
 - The page has no network calls and no trackers.
+- Gravity well (`scene=well`) is a fictional pulse. Forces use current node positions, including fresh splits. The expanding sphere cuts in material coordinates so swallowed steel stays gone after the core fades. Energy controls both pull and radius. Rigid and Bent share an inward glide and the same cut, with true yield and tear events confined to Baked and Live.
 
 ## Facts that are easy to miss
+- `Well.outer[i]` is the rest distance to the farthest corner. Only once all four corners are inside does `Sim.consume` remove a plate's mass, fans and constraints. The tape keeps its node and plate indices. Use `well.cut(run.t)` and the immutable thresholds for skinning, strain and inspection on rewind, never the solver's pending list. Partly swallowed plates still carry load. The hull, shadows, outline and raycast clip the sphere alongside Cutaway. Each view binds its own `uWell` in `Stage.render`. A Cutaway past the core hides the marker and lets picks through. Captured strips use negative `b.w` for flight duration and positive values still mean cooling. Check `test/well.test.mjs` and `tools/ui.py well`.
+- The scene buttons share the header above the canvas. Short landscape screens keep the row above the footer. The header height sets the top of the comparison divider. Stacked phone comparisons hide the description to leave room for the first hull.
 - Every node is a bone with an affine map. Vertices blend the four corners of their own plate, so a triangle never spans a tear.
 - Both sides of a tear use the same `jag()` on the rest position, so the torn lines fit. Change one side and gaps appear.
 - The inside of a bay is drawn only when that bay or a neighbour has an open seam. Views share the geometry, so `Model.show` sets the groups just before drawing.
@@ -48,7 +51,7 @@ A visual testbed, kept apart from Armada on purpose. **Never change the Armada r
 - `npm test`: whole at rest, mass, momentum, same result twice, playback, no hull through itself.
 - `python3 -m http.server 8788 -d docs`, then `uv run --with playwright python tools/…`: `ui.py` walks the controls on phone and desktop, changes the comparison in a paused moment, and checks shared links (its parts `walk desk long phone side again share` can run side by side), `live.py --measure` measures, `shot.py` takes stills, `passes.py` shows what the GPU spends time on.
 - `tools/play.py` plays every scene to its end like a visitor. Always run it before publishing: a crash at 5 s once slipped past stills and short runs.
-- `tools/look.sh` makes a sheet of ten standard stills. Look at it after every change to picture or solver.
+- `tools/look.sh` makes a sheet of twelve standard stills. Look at it after every change to picture or solver.
 
 ## Publishing
 - GitHub Pages serves `docs/` on `main`: https://h0bb3.github.io/deform-lab/

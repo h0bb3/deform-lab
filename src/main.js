@@ -5,7 +5,7 @@ import {Sim} from './sim.js';
 import {Skin} from './skin.js';
 import {buildMesh} from './hullmesh.js';
 import {Stage,Model} from './stage.js';
-import {Effects} from './fx.js';
+import {Effects,WellEffect} from './fx.js';
 import {scenarios,inward,place} from './scenarios.js';
 import {LiveRun,BakedRun,Story} from './runs.js';
 import {ChunkRun} from './chunks.js';
@@ -102,7 +102,8 @@ class View{
     this.skin=new Skin(s,cap);this.model=new Model(geometry,this.skin,s);
     this.story=new Story(s,def,this.run);
     this.effects=new Effects(stage.u,tier==='low'?{sparks:2400,plates:600,puffs:900}:{});
-    this.outline=new PlateOutline(stage.u.uCut);
+    if(this.run.well)this.horizon=new WellEffect(stage.u,this.run.well);
+    this.outline=new PlateOutline(stage.u.uCut,stage.u.uWell);
     this.solids=new Scene();this.solids.add(this.effects.sparks.m,this.effects.plates.m);
     this.gas=new Scene();this.gas.add(this.effects.puffs.m);
     this.shown=0;this.seen=-9;this.before=new Float64Array(cap*3);this.rect=[0,0,1,1];this.scissor=[0,0,1,1];
@@ -119,10 +120,10 @@ class View{
   }
   reset(){this.effects.clear();this.skin.reset();this.shown=0;this.seen=-9;this.count=0;this.met=false;this.struck=false;this.joins=false;this.bayOpen.fill(0);}
   to(t,limit){
-    const {run,skin,model,story,def}=this;
+    const {run,skin,model,story}=this;
     run.to(t,limit);
     const now=run.t,a=performance.now();
-    skin.pose({x:run.x,q:run.q,N:run.N,origin:run.origin,heat:run.heat,scorch:story.soot(now)});
+    skin.pose({x:run.x,q:run.q,N:run.N,origin:run.origin,heat:run.heat,scorch:story.soot(now),well:run.well,t:now});
     this.skinCost=performance.now()-a;
     if(now>this.seen)this.spawn(now);
     story.lights(now,model.fires,model.power);
@@ -131,7 +132,6 @@ class View{
       for(let b=0;b<this.s.bays&&b<40;b++)model.gas[b]=clamp(run.p[b]/4e6,0,1)*ramp;
     }else model.gas.fill(0);
     model.upload();this.effects.flush();
-    void def;
     return now;
   }
   // New tears since the last frame throw sparks, plates and gas.
@@ -149,6 +149,20 @@ class View{
       const sign=(s.centre[k*3+1]-mid[1])*n[1]+(s.centre[k*3+2]-mid[2])*n[2]<0?-1:1;
       const o=[0,1,2].map(r=>(D[g+r*4]*n[0]+D[g+r*4+1]*n[1]+D[g+r*4+2]*n[2])*sign),l=Math.hypot(...o)||1;
       const shell=kind===0||kind===4;
+      if(run.well){
+        const well=run.well;
+        if(t<1.6){
+          effects.accrete(p,t,well);
+          // Vapour escapes the torn bays as the pull dies away.
+          if(shell&&this.bayOpen[bay]<5&&well.contains(...p,well.radius*1.45)){
+            this.bayOpen[bay]++;
+            const r=effects.r;
+            effects.puff(p,o.map(u=>u/l*45),1.6+r()*.45,2.4,4,26,.36,1);
+          }
+          continue;
+        }
+        if(well.contains(...p,well.core(t)))continue;
+      }
       let power=run.p?clamp(run.p[bay]/4e6,0,1):this.def.name==='Reactor blast'?Math.exp(-t/2):0;
       if(shell&&this.bayOpen[bay]<14){power=Math.max(power,.42);this.bayOpen[bay]++;}
       if(!shell)power*=.4;
@@ -217,7 +231,7 @@ class View{
     if(!list?.length)return this.run.hitAt?this.run.hitAt.map(v=>v+r.range(-40,40)):null;
     const i=list[Math.floor(r()*list.length/2)*2]*3,x=this.run.x;return [x[i],x[i+1],x[i+2]];
   }
-  dispose(){this.model.dispose();this.outline.dispose();for(const l of this.effects.layers){l.m.geometry.dispose();l.m.material.dispose();}}
+  dispose(){this.model.dispose();this.outline.dispose();this.horizon?.dispose();for(const l of this.effects.layers){l.m.geometry.dispose();l.m.material.dispose();}}
 }
 function rebuild(keep=[]){
   views.forEach(v=>keep.includes(v)||v.dispose());
@@ -737,7 +751,7 @@ function updateInspect(force=false){
   const limitTxt=info.hasSim?(info.tearLimit*100).toFixed(1)+'%':'–';
   const heatPct=Math.round(info.heat*100),heatTxt=heatPct+'%';
   const distTxt=Math.round(info.distance).toLocaleString('en')+' m';
-  const seamsTxt=info.hasSim&&info.tornSeams>0?` · ${info.tornSeams}/${info.joinedSeams} seams torn`:'';
+  const seamsTxt=!info.consumed&&info.hasSim&&info.tornSeams>0?` · ${info.tornSeams}/${info.joinedSeams} seams torn`:'';
   const zoneTxt=info.zone+seamsTxt;
   const viewIdx=views.indexOf(v),multi=views.length>1,techName=techniques[v.tech].short;
   const stackedTop=multi&&!state.wipe&&small.matches&&innerHeight>innerWidth&&viewIdx===1;
@@ -752,7 +766,8 @@ function updateInspect(force=false){
   $('insId').textContent=`Plate #${info.id}`;
   const st=$('insStatus');st.textContent=info.status;st.dataset.status=info.statusKey;
   $('insZoneText').textContent=zoneTxt;
-  $('insMeter').hidden=!info.hasSim;
+  $('inspector').querySelector('.insGrid').hidden=!!info.consumed;
+  $('insMeter').hidden=!info.hasSim||!!info.consumed;
   const bar=$('insBar');bar.style.width=barPct+'%';bar.className=barCls;
   const sEl=$('insStrain');sEl.textContent=strainTxt;sEl.className=strainCls;
   const lEl=$('insLimit');lEl.textContent=limitTxt;lEl.className=info.hasSim?'':'na';
@@ -763,7 +778,7 @@ function updateInspect(force=false){
   $('inspector').classList.toggle('top',stackedTop);
   $('inspector').hidden=false;
 }
-function pickAt(cx,cy){
+function pickAt(cx,cy,shellOnly=false){
   if(baking()||document.body.classList.contains('plain'))return {skip:true};
   const X=cx*stage.dpr,Y=(innerHeight-cy)*stage.dpr;
   const v=views.find(v=>{const r=v.scissor??v.rect;return X>=r[0]&&X<r[0]+r[2]&&Y>=r[1]&&Y<r[1]+r[3];});
@@ -771,7 +786,7 @@ function pickAt(cx,cy){
   stepCamera(0,true);aim(state.t,v);
   const cam=stage.camera;cam.aspect=v.rect[2]/v.rect[3];cam.updateProjectionMatrix();cam.updateMatrixWorld();
   const mx=(X-v.rect[0])/v.rect[2]*2-1,my=(Y-v.rect[1])/v.rect[3]*2-1;
-  const hit=pickPlate(v,cam,mx,my,cutPlane());
+  const hit=pickPlate(v,cam,mx,my,cutPlane(),6,shellOnly);
   return {hit,tech:v.tech,s:v.s};
 }
 function commitInspect(picked){
@@ -789,6 +804,14 @@ function commitInspect(picked){
 function inspectAt(cx,cy){return commitInspect(pickAt(cx,cy));}
 function strikeAt(cx,cy){
   const def=scenarios[state.scene];if(!def.movable)return;
+  if(def.makeWell){
+    const {hit,s}=pickAt(cx,cy,true);
+    if(hit==null)return;
+    clearInspect(false);
+    def.source=[0,1,2].map(m=>+s.centre[hit*3+m].toFixed(1));
+    restart();
+    return;
+  }
   const X=cx*stage.dpr,Y=(innerHeight-cy)*stage.dpr,v=views.find(v=>{const r=v.scissor??v.rect;return X>=r[0]&&X<r[0]+r[2]&&Y>=r[1]&&Y<r[1]+r[3];});if(!v)return;
   stepCamera(0,true);aim(0,v);const cam=stage.camera,p=new Vector3();
   cam.aspect=v.rect[2]/v.rect[3];cam.updateProjectionMatrix();cam.updateMatrixWorld();
@@ -1177,7 +1200,9 @@ function updateFine(){
 
 function sync(redraw=true){
   const def=scenarios[state.scene];
-  $('line').textContent=def.line+(def.movable?(touch?' Tap a plate to inspect it, or double tap to hit the hull there instead.':' Click a plate to inspect it, or double click to hit the hull there instead.'):(touch?' Tap a plate to inspect it.':' Click a plate to inspect it.'));
+  const action=touch?'Tap':'Click',again=touch?'Double-tap':'Double-click';
+  const move=def.makeWell?'move the well':'move the strike point';
+  $('line').textContent=def.line+` ${action} a plate to inspect it.`+(def.movable?` ${again} to ${move}.`:'');
   document.querySelectorAll('#scenes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.scene===state.scene));
   document.querySelectorAll('#techniques button').forEach(b=>b.setAttribute('aria-checked',b.dataset.tech===state.tech));
   document.querySelectorAll('#pace button').forEach(b=>b.setAttribute('aria-checked',b.dataset.pace===state.pace));
@@ -1221,9 +1246,11 @@ function sync(redraw=true){
   if(redraw)wake();
 }
 function wire(){
+  const compactScenes=matchMedia('(max-width:1120px),(max-height:480px)');
   for(const [k,s] of Object.entries(scenarios)){
-    const b=document.createElement('button');b.type='button';b.dataset.scene=k;b.textContent=small.matches?s.short:s.name;
-    small.addEventListener('change',()=>b.textContent=small.matches?s.short:s.name);
+    const b=document.createElement('button');b.type='button';b.dataset.scene=k;b.title=s.name;
+    const label=()=>b.textContent=compactScenes.matches?s.short:s.name;
+    label();compactScenes.addEventListener('change',label);
     b.onclick=()=>{state.scene=k;clearInspect(false);controls();restart();};$('scenes').append(b);
   }
   for(const [k,t] of Object.entries(techniques)){

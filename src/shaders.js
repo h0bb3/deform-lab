@@ -23,6 +23,7 @@ vec3 buckle(vec2 p,vec2 e){
 const place=`
   int id=int(cell+.5);
   vec4 ids=at(tCell,id*3),ea=at(tCell,id*3+1),eb=at(tCell,id*3+2);
+  if(ids.x<0.){gl_Position=vec4(0.,0.,2.,1.);return;}
   vec2 q=st;vec3 rest=position;
   int edge=int(mat.y+.5);
   float rim=0.;
@@ -84,7 +85,15 @@ void main(){${place}
   vRest=rest;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
-export const depthFragment=`precision highp float;uniform vec4 uCut;in vec3 vRest;out vec4 o;void main(){if(dot(uCut.xyz,uCut.xyz)>.5&&dot(vRest,uCut.xyz)>uCut.w)discard;o=vec4(1.);}`;
+// Material coordinates make both cuts stick to every fragment of the wreck.
+export const cuts=`
+uniform vec4 uCut,uWell;
+float wellDistance(vec3 p){return uWell.w>0.?length(p-uWell.xyz)-uWell.w:1e5;}
+bool clipped(vec3 p){return dot(p,uCut.xyz)>uCut.w||wellDistance(p)<0.;}
+`;
+export const depthFragment=`precision highp float;in vec3 vRest;out vec4 o;
+${cuts}
+void main(){if(clipped(vRest))discard;o=vec4(1.);}`;
 
 export const light=`
 uniform highp sampler2DShadow tShadow;
@@ -132,7 +141,7 @@ precision highp float;precision highp int;
 uniform sampler2D tPanel,tCloud,tMark;
 uniform float uDetail,uWave,uTime,uStressView,uPlateGrid,uPaint;
 uniform vec3 uEye;
-uniform vec4 uCut;
+${cuts}
 in vec3 vN,vT,vB,vP,vRest;in vec2 vUV,vST;in vec4 vMat,vS,vSeam;in float vRim,vPower,vGas,vPick;in vec2 vSlope;
 out vec4 o;
 ${light}
@@ -140,7 +149,9 @@ void main(){
   bool cutOn=dot(uCut.xyz,uCut.xyz)>.5;
   float cutD=dot(vRest,uCut.xyz)-uCut.w;
   float cutF=fwidth(cutD);
-  if(cutOn&&cutD>0.)discard;
+  float wellD=wellDistance(vRest);
+  vec2 fw=fwidth(vST);
+  if(cutD>0.||wellD<0.)discard;
   int type=int(vMat.x+.5);float ao=clamp(vMat.z/255.,0.,1.),rnd=vMat.w/255.;
   vec3 v=normalize(uEye-vP);
   vec3 N=normalize(vN),T=normalize(vT),B=normalize(vB);
@@ -226,7 +237,12 @@ void main(){
     s=mix(s,vec3(1.,.36,.05),smoothstep(.0008,.035,pull));s=mix(s,vec3(1.,.95,.6),rim*step(.01,heat));
     c=s*(.25+.75*max(dot(normalize(vN),normalize(uSun+v)),0.));
   }
-  vec2 fw=fwidth(vST);
+  // Exposed metal traces the receding mouth, then cools to a silver lip.
+  if(wellD<8.){
+    float edge=1.-smoothstep(.3,3.8,wellD);
+    vec3 lip=uStressView>.5?vec3(1.):vec3(.62,.54,.42)+vec3(4.,1.24,.35)*exp(-max(0.,uTime-1.6)*.82);
+    c=mix(c,lip,edge*.84);
+  }
   if(uPlateGrid>.5&&type<=4){
     vec4 d=vec4(
       fw.y>1e-5?vST.y/fw.y:1e4,
@@ -285,18 +301,24 @@ void main(){
 
 export const debrisVertex=`
 precision highp float;
-uniform mat4 viewMatrix,projectionMatrix;uniform float uTime;
+uniform mat4 viewMatrix,projectionMatrix;uniform float uTime;uniform vec4 uWell;
 in vec3 position,normal;in vec4 a,b,c,d;
 out vec3 vP,vN,vL;out float vHot,vSeed;
 void main(){
   float age=uTime-a.w;
-  if(age<0.){gl_Position=vec4(0.,0.,2.,1.);return;}
+  if(age<0.||(b.w<0.&&age>=-b.w)){gl_Position=vec4(0.,0.,2.,1.);return;}
   vec3 ax=normalize(c.xyz);float g=c.w*age+d.w*6.28;
   vec3 p=position*d.xyz;
   p.y+=sin(position.x*2.+d.w*9.)*d.x*.22;
   float s=sin(g),k=cos(g);
   vec3 q=p*k+cross(ax,p)*s+ax*dot(ax,p)*(1.-k),n=normal*k+cross(ax,normal)*s+ax*dot(ax,normal)*(1.-k);
   vP=a.xyz+b.xyz*age+q;vN=n;vL=position;vHot=exp(-age*b.w);vSeed=d.w;
+  if(b.w<0.){
+    // A captured strip starts tangent to its orbit and falls into the core.
+    float f=-age/b.w;
+    vP=mix(a.xyz+b.xyz*age,uWell.xyz,f*f)+q*(1.-f*f);
+    vHot=.48+.58*f;
+  }
   gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);
 }`;
 export const debrisFragment=`

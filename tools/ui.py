@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect|well ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect','well']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -1095,7 +1095,7 @@ def wipe(b):
         role:curtain.getAttribute('role'),label:curtain.getAttribute('aria-label'),
         now:curtain.getAttribute('aria-valuenow'),curtHid:curtain.hidden,
         q:location.search,renders:window.__wRenders,wide:document.documentElement.scrollWidth-innerWidth,
-        aClear:na.top>=h.bottom-1&&na.bottom<=sc.top+1,
+        aClear:na.top>=Math.max(h.bottom,sc.bottom)-1,
         bClear:nb.top>=h.bottom-1&&nb.right<=pn.left+1&&nb.left>na.right+12
       };
     })()""")
@@ -1224,8 +1224,8 @@ def wipe(b):
             nb=nameB.getBoundingClientRect(),
             g=curtain.querySelector('.grip').getBoundingClientRect();
       return {
-        aClear:na.top>=h.bottom-1&&na.bottom<=sc.top+1,
-        bClear:nb.top>=h.bottom-1&&nb.bottom<=sc.top+1,
+        aClear:na.top>=Math.max(h.bottom,sc.bottom)-1,
+        bClear:nb.top>=Math.max(h.bottom,sc.bottom)-1,
         noOverlap:na.right+8<=nb.left,
         grip:Math.min(g.width,g.height),
         wide:document.documentElement.scrollWidth-innerWidth
@@ -2045,7 +2045,7 @@ def inspect(b):
         hidden:inspector.hidden,info:lab.inspect(),id:insId.textContent,status:insStatus.textContent,
         zone:insZone.textContent,strain:insStrain.textContent,limit:insLimit.textContent,heat:insHeat.textContent,
         dist:insDist.textContent,noteHidden:insNote.hidden,renders:window._ic.render,
-        noOverlap:ir.right<=pr.left+1&&ir.bottom<=fr.top+1&&ir.left>=sr.right-1,
+        noOverlap:ir.right<=pr.left+1&&ir.bottom<=fr.top+1&&ir.top>=sr.bottom-1,
         wide:document.documentElement.scrollWidth-innerWidth,
       };
     })()""")
@@ -2207,13 +2207,13 @@ def inspect(b):
             sr=scenes.getBoundingClientRect(),cb=closeInspect.getBoundingClientRect();
       return {
         hid:inspector.hidden,id:insId.textContent,status:insStatus.textContent,
-        aboveScenes:ir.bottom<=sr.top+1,belowHeader:ir.top>=hr.bottom-1,
+        belowScenes:ir.top>=sr.bottom-1,belowHeader:ir.top>=hr.bottom-1,
         closeMin:Math.min(cb.width,cb.height),wide:document.documentElement.scrollWidth-innerWidth,
       };
     })()""")
     pp.screenshot(path='shots/inspect-phone-390.png')
-    check(f'phone 390x844 tap opens inspector cleanly above scenes ({pm})',
-          not pm['hid'] and pm['id'].startswith('Plate #') and pm['aboveScenes'] and pm['belowHeader'] and pm['closeMin']>=44 and pm['wide']==0 and rows_fn(pp)==2)
+    check(f'phone 390x844 tap opens inspector cleanly below scenes ({pm})',
+          not pm['hid'] and pm['id'].startswith('Plate #') and pm['belowScenes'] and pm['belowHeader'] and pm['closeMin']>=44 and pm['wide']==0 and rows_fn(pp)==2)
     # Opening Controls sheet hides inspector cleanly; closing restores it.
     pp.tap('#more');pp.wait_for_timeout(300)
     check('phone 390 opening Controls hides inspector',pp.evaluate("getComputedStyle(inspector).visibility==='hidden'"))
@@ -2258,6 +2258,94 @@ def inspect(b):
     check('phone tap × closes inspector',pp.evaluate('inspector.hidden&&lab.inspect()===null'))
     check(f'zero page/console errors during inspect suite ({errs})',len(errs)==0)
     pctx.close()
+def well(b):
+    """The fifth scene is reachable, shareable and visible on both layouts."""
+    os.makedirs('shots',exist_ok=True)
+    for w,h in [(1440,900),(390,844)]:
+        mobile=w==390
+        ctx=b.new_context(viewport={'width':w,'height':h},device_scale_factor=2 if mobile else 1,
+                          has_touch=mobile,is_mobile=mobile,permissions=['clipboard-read','clipboard-write'])
+        p=ctx.new_page();errors=[]
+        p.on('pageerror',lambda e:errors.append(str(e)))
+        p.on('console',lambda m:errors.append(m.text[:250]) if m.type=='error' else None)
+        def load(q):
+            p.goto(url+'?scene=well'+q)
+            p.wait_for_function('window.lab')
+            if not q:p.evaluate('lab.restart(1.2)')
+            return settle(p)
+        for tech in ('live','rigid','bent','baked'):
+            st=load('' if tech=='live' else f'&tech={tech}&t=1.2&detail=low')
+            case=f'well {w} {tech}'
+            box=p.evaluate("""()=>{
+              const buttons=[...scenes.children],rects=buttons.map(b=>b.getBoundingClientRect());
+              const v=lab.views[0],r=v.run,u=lab.stage.u.uWell.value;
+              const p=lab.stage.camera.position.clone().fromArray(r.well.source).project(lab.stage.camera);
+              return {
+                fit:buttons.length===5&&rects.every((a,i)=>a.top===rects[0].top&&a.left>=0&&a.right<=innerWidth&&
+                  a.top<100&&a.width>=44&&a.height>=(innerWidth<600?44:36)&&(!i||a.left>=rects[i-1].right-.1))&&
+                  rects[4].right<=(innerWidth<600?innerWidth:panel.getBoundingClientRect().left),
+                name:buttons[4].textContent,pressed:buttons[4].getAttribute('aria-pressed'),
+                solved:r.t===1.2&&r.x.every(Number.isFinite)&&v.skin.nodes.every(Number.isFinite)&&
+                  v.skin.cells.some((a,i)=>i%12===0&&a===-1)&&u.w===r.well.cut(r.t),
+                core:[(p.x+1)*v.rect[2]/2/lab.stage.dpr,(1-p.y)*v.rect[3]/2/lab.stage.dpr],
+                interactive:lab.link(true).includes('scene=well')&&lab.link(true).includes('t=1.2')
+              };
+            }""")
+            check(case+' five buttons fit one row',box['fit'] and box['pressed']=='true' and
+                  box['name']==('Well' if mobile else 'Gravity well') and p.evaluate(wide)==0)
+            check(case+' paused on active pulse',st['tech']==[tech] and not st['play'] and box['solved'] and box['interactive'])
+            # Check pixels of the rendered mouth, without any DOM text or controls.
+            p.screenshot(path=f'shots/well-{w}-{tech}.png')
+            cx,cy=map(round,box['core']);r=39 if mobile else 106
+            path=f'shots/well-core-{w}-{tech}.png'
+            p.screenshot(path=path,clip=dict(x=cx-r,y=cy-r,width=2*r,height=2*r),scale='css')
+            _,_,bpp,rows=read_png(path)
+            centre=rows[r][r*bpp:r*bpp+3]
+            glowing=sum(row[i]>195 and row[i]>row[i+2]+45 for row in rows for i in range(0,len(row),bpp))
+            check(case+' dark core, glowing rim and no click through the core',
+                  max(centre)<120 and glowing>r and p.evaluate('xy=>lab.inspectAt(...xy)',[cx,cy]) is None)
+        load('&detail=low&t=2.6')
+        p.screenshot(path=f'shots/well-{w}-after.png')
+        tear=p.evaluate('lab.firstTear()')
+        p.click('#firstTear');at=settle(p)
+        check(f'well {w} first tear',0<tear<1 and at['t']==tear and p.evaluate('lab.views[0].run.tears>0'))
+        # Pick an exposed plate on the bow, then double-tap it to relocate the well.
+        x,y=(246,380) if mobile else (735,450)
+        act=p.touchscreen.tap if mobile else p.mouse.click
+        act(x,y);p.wait_for_timeout(500)
+        check(f'well {w} inspector',p.evaluate("lab.inspect()?.distLabel==='From well'&&!inspector.hidden"))
+        act(x,y);act(x,y)
+        p.wait_for_function("location.search.includes('at=')")
+        moved=p.evaluate('lab.views[0].run.well.source')
+        p.evaluate('lab.restart(1.2)');settle(p)
+        p.click('#share');p.wait_for_function("share.textContent==='Copied'")
+        clip=p.evaluate('navigator.clipboard.readText()')
+        p.goto(clip);p.wait_for_function('window.lab');at=settle(p)
+        check(f'well {w} relocated link matches',all(s in clip for s in ['scene=well','at=','t=1.2'])
+              and at['t']==1.2 and moved[0]>0 and p.evaluate('lab.views[0].run.well.source')==moved)
+        if mobile:p.tap('#more');p.wait_for_timeout(350)
+        p.select_option('#other','bent');st=settle(p)
+        check(f'well {w} split',st['runs']==[1.2,1.2] and p.evaluate('lab.views[0].rect.join()!=lab.views[1].rect.join()'))
+        p.click('#compareMode [data-mode=curtain]')
+        for k in ('cutaway','stress','plates'):p.check('#'+k)
+        p.wait_for_timeout(250)
+        check(f'well {w} curtain, cutaway and overlays',p.evaluate("""()=>{
+          const [a,b]=lab.views,u=lab.stage.u;
+          return a.rect.join()===b.rect.join()&&[a,b].every(v=>v.run.t===1.2)&&
+             u.uPlateGrid.value&&u.uStressView.value&&u.uCut.value.z&&u.uWell.value.w>0&&
+             lab.link(true).includes('wipe=1')&&damageStats.textContent.includes('Live');
+        }"""))
+        with p.expect_download() as save:p.click('#exportCsv')
+        csv=save.value.path().read_text()
+        check(f'well {w} A/B damage CSV',save.value.suggested_filename=='deform-well-live-vs-bent.csv'
+              and 'live_tears' in csv and 'bent_peak_strain' in csv and len(csv.splitlines())>5 and 'NaN' not in csv)
+        if mobile:p.tap('#closePanel');p.wait_for_timeout(350)
+        p.screenshot(path=f'shots/well-{w}-curtain.png')
+        p.click('[data-scene=reactor]');p.wait_for_function("lab.stage.u.uWell.value.w===0")
+        p.click('[data-scene=well]')
+        check(f'well {w} scene switch',p.evaluate("lab.state.scene==='well'&&lab.state.playing&&lab.state.t<0"))
+        check(f'well {w} no browser errors {errors}',not errors)
+        ctx.close()
 wide="()=>document.documentElement.scrollWidth-innerWidth"
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome',headless=True,args=['--ignore-gpu-blocklist','--enable-gpu'])
@@ -2317,5 +2405,6 @@ with sync_playwright() as pw:
     if 'materials' in parts:materials(b)
     if 'loop' in parts:loop(b)
     if 'inspect' in parts:inspect(b)
+    if 'well' in parts:well(b)
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)
