@@ -48,6 +48,11 @@ tr.now th{color:var(--hot)}
 #angles,#materials{grid-template-columns:repeat(4,1fr)}
 #materials{margin:0 0 10px}
 #compareMode,#cutAxis{grid-template-columns:1fr 1fr;margin-top:6px}
+.compareActions{display:flex;gap:8px}
+#compareMode{flex:1}
+#swapCompare{display:flex;align-items:center;gap:5px;margin-top:6px;padding:0 8px;border:1px solid #ffffff40;font-size:13px}
+@media (hover:hover){#swapCompare:hover{background:#ffffff14}}
+#swapCompare:active{background:#ffffff24}
 #cutControls{margin:2px 0 4px}
 #cutControls .slide{margin:8px 0 4px}
 #cutAxis{margin-top:2px}

@@ -27,7 +27,12 @@
     <div id="techniques" role="radiogroup" aria-label="Technique"></div>
     <label class="check"><input type="checkbox" id="compare"><span>Compare with</span>
       <select id="other" aria-label="Second technique"></select></label>
-    <div id="compareMode" role="radiogroup" aria-label="Comparison layout" hidden><button type="button" role="radio" data-mode="split" aria-checked="true">Side by side</button><button type="button" role="radio" data-mode="curtain" aria-checked="false">Curtain</button></div>
+    <div class="compareActions">
+      <div id="compareMode" role="radiogroup" aria-label="Comparison layout" hidden><button type="button" role="radio" data-mode="split" aria-checked="true">Side by side</button><button type="button" role="radio" data-mode="curtain" aria-checked="false">Curtain</button></div>
+      <button id="swapCompare" type="button" aria-label="Swap techniques A and B" title="Swap techniques A and B" hidden>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12l-3-3M14 11H2l3 3"/></svg>Swap
+      </button>
+    </div>
   </section>
   <section>
     <h2>Cost per frame</h2>

@@ -57,6 +57,11 @@ tr.now th{color:var(--hot)}
 #angles,#materials{grid-template-columns:repeat(4,1fr)}
 #materials{margin:0 0 10px}
 #compareMode,#cutAxis{grid-template-columns:1fr 1fr;margin-top:6px}
+.compareActions{display:flex;gap:8px}
+#compareMode{flex:1}
+#swapCompare{display:flex;align-items:center;gap:5px;margin-top:6px;padding:0 8px;border:1px solid #ffffff40;font-size:13px}
+@media (hover:hover){#swapCompare:hover{background:#ffffff14}}
+#swapCompare:active{background:#ffffff24}
 #cutControls{margin:2px 0 4px}
 #cutControls .slide{margin:8px 0 4px}
 #cutAxis{margin-top:2px}
@@ -273,7 +278,12 @@ body.plain #note{left:50%;top:45%}
     <div id="techniques" role="radiogroup" aria-label="Technique"></div>
     <label class="check"><input type="checkbox" id="compare"><span>Compare with</span>
       <select id="other" aria-label="Second technique"></select></label>
-    <div id="compareMode" role="radiogroup" aria-label="Comparison layout" hidden><button type="button" role="radio" data-mode="split" aria-checked="true">Side by side</button><button type="button" role="radio" data-mode="curtain" aria-checked="false">Curtain</button></div>
+    <div class="compareActions">
+      <div id="compareMode" role="radiogroup" aria-label="Comparison layout" hidden><button type="button" role="radio" data-mode="split" aria-checked="true">Side by side</button><button type="button" role="radio" data-mode="curtain" aria-checked="false">Curtain</button></div>
+      <button id="swapCompare" type="button" aria-label="Swap techniques A and B" title="Swap techniques A and B" hidden>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12l-3-3M14 11H2l3 3"/></svg>Swap
+      </button>
+    </div>
   </section>
   <section>
     <h2>Cost per frame</h2>
@@ -350,6 +360,6 @@ body.plain #note{left:50%;top:45%}
 </footer>
 <p id="note" role="status" hidden></p>
 <span id="announced" class="sr" role="status"></span>
-<script type="module" src="lab.js?v=e567162fecc1"></script>
+<script type="module" src="lab.js?v=888460c5bd7a"></script>
 </body>
 </html>

@@ -404,6 +404,15 @@ function setCompareMode(mode){
   state.wipe=next;
   layout();sync();
 }
+function swapCompare(){
+  if(!state.compare||views.length!==2)return;
+  // Keep the runs and any pending seek or bake. Only their screen positions change.
+  [state.tech,state.other]=[state.other,state.tech];
+  views=[views[1],views[0]];
+  layout();sync(false);pushUrl(true);
+  updateFine();
+  $('announced').textContent=`Technique A is now ${techniques[state.tech].name}. Technique B is now ${techniques[state.other].name}.`;
+}
 function layout(){
   const w=innerWidth,h=innerHeight,most=tier==='low'?1.6:tier==='medium'?1.5:2;
   let d=Math.min(devicePixelRatio||1,most);
@@ -986,6 +995,9 @@ function meter(){
     for(const f of ['fps','solve','skin','gpu']){const td=document.createElement('td');td.textContent=num(middle(c[f]));tr.append(td);}
     return tr;
   }));
+  updateFine();
+}
+function updateFine(){
   const s=views[0]?.s,live=views.find(v=>v.run.sim),nTears=live?.run.tears??0;
   if(s)$('fine').textContent=`Milliseconds, median. ${s.Q.toLocaleString('en')} plates, ${((views[0].model.triangles||0)/1000).toFixed(0)}k triangles`+(live?`, ${nTears.toLocaleString('en')} tear${nTears===1?'':'s'}`:'')+(views.some(v=>v.tech==='baked')?`, ${(views.find(v=>v.tech==='baked').run.bytes()/1e6).toFixed(1)} MB of keys`:'')+'.'+(stage.timer?'':' This browser hides GPU time.');
 }
@@ -1001,7 +1013,7 @@ function sync(redraw=true){
   $('loop').checked=state.loop;
   document.querySelectorAll('#cutAxis button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.axis===state.cutAxis)));
   $('cutDepth').value=state.cutDepth;$('cutDepthOut').textContent=state.cutDepth+' %';
-  $('compareMode').hidden=!state.compare;
+  $('compareMode').hidden=$('swapCompare').hidden=!state.compare;
   document.querySelectorAll('#compareMode button').forEach(b=>b.setAttribute('aria-checked',String((b.dataset.mode==='curtain')===state.wipe)));
   for(const k of ['size','strength','ductility','energy','speed'])$(k).value=state[k];
   const p=params(),L=metres();
@@ -1052,6 +1064,7 @@ function wire(){
   });
   $('compare').onchange=e=>{state.compare=e.target.checked;if(state.other===state.tech)state.other=state.tech==='rigid'?'live':'rigid';retake();};
   $('other').onchange=e=>{state.other=e.target.value;if(state.other===state.tech)state.tech=Object.keys(techniques).find(k=>k!==state.other);state.compare=true;retake();};
+  $('swapCompare').onclick=swapCompare;
   document.querySelectorAll('#compareMode button').forEach(b=>b.onclick=()=>setCompareMode(b.dataset.mode));
   document.querySelectorAll('#damageMetric button').forEach(b=>b.onclick=()=>setDamageMetric(b.dataset.metric,true));
   $('damageDetails').addEventListener('toggle',()=>{
@@ -1243,7 +1256,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,damageMetric:setDamageMetric,damageCsv,exportCsv,loop:setLoop,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,swapCompare,damageMetric:setDamageMetric,damageCsv,exportCsv,loop:setLoop,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();

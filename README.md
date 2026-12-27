@@ -13,7 +13,9 @@ Four things happen to the hull: a reactor blast, a broken back, a runaway drive 
 | **Baked** | The full solve, done once and played back |
 | **Live plates** | Up to 4,956 plates that stretch, buckle and tear, solved as you watch |
 
-Drag to turn, scroll or pinch to come closer. Double click the hull to hit it somewhere else. Space pauses, R replays, T jumps to the first tear, H hides the controls. Tick *Compare with* to see two techniques side by side or across a swipeable *Curtain*, and read or scrub their live *Damage over time* curves (tears, strain and spread) in the panel.
+Drag to turn, scroll or pinch to come closer. Double click the hull to hit it somewhere else. Space pauses, R replays, T jumps to the first tear, H hides the controls.
+
+Tick *Compare with* to see two techniques side by side or across a swipeable *Curtain*. Use *Swap* to exchange sides at the same moment. The curtain stays put and the camera follows the new left-hand technique. Read or scrub the live *Damage over time* curves (tears, strain and spread) in the panel.
 
 - [RESEARCH.md](RESEARCH.md): what really happens, how films and games fake it, and sources
 - [IDEAS-FOR-ARMADA.md](IDEAS-FOR-ARMADA.md): what could move into a game with a fleet on screen, and what it costs

@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe|damage|cutaway|materials|loop ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe|swap|damage|cutaway|materials|loop ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe','damage','cutaway','materials','loop']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe','swap','damage','cutaway','materials','loop']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -1133,6 +1133,109 @@ def wipe(b):
     check(f'phone 844x390 landscape Curtain clean ({land_lay}, btn_h={lm_h:.0f}, rows={rows_fn(pp)})',
           lm_h>=36 and land_lay['aClear'] and land_lay['bClear'] and land_lay['noOverlap'] and land_lay['wide']==0 and rows_fn(pp)==1)
     pctx.close()
+def swap(b):
+    """Swap existing A/B runs in place, including the chart, shared link and downloads."""
+    os.makedirs('shots',exist_ok=True)
+    errors=[]
+    snapshot="""()=>({
+      state:{...lab.state},orbit:lab.orbit,clock:clock.textContent,goal:lab.goal,
+      boxes:lab.views.map(v=>[v.rect,v.scissor]),runs:lab.views.map(v=>v.run.t),
+      labels:[nameA.textContent,nameB.textContent],
+      stats:[...damageStats.tBodies[0].rows].map(r=>r.textContent),
+      curves:[dmgLineA,dmgLineB].map(line=>line.getAttribute('d')),
+      picks:[document.querySelector('#techniques [aria-checked=true]').dataset.tech,other.value],
+      query:Object.fromEntries(new URLSearchParams(location.search))
+    })"""
+    for w,h in [(1440,900),(390,844),(844,390)]:
+        mobile=w!=1440
+        p=b.new_page(viewport={'width':w,'height':h},accept_downloads=True,**(touch if mobile else {}))
+        p.on('pageerror',lambda e:errors.append(str(e)))
+        p.on('console',lambda m:errors.append(m.text[:300]) if m.type=='error' else None)
+        p.goto(url+'?tech=live&with=rigid&t=1.24&strength=80&ductility=45&stress=1&plates=1&cut=side-63&loop=1&detail=low')
+        p.wait_for_function('window.lab');settle(p)
+        act=p.tap if mobile else p.click
+        if mobile:act('#more');p.wait_for_timeout(300)
+        p.evaluate("""()=>{
+          lab.angle('side');
+          const render=lab.stage.render.bind(lab.stage),text=CanvasRenderingContext2D.prototype.fillText;
+          window.rendered=[];window.labels=[];
+          lab.stage.render=(v,...a)=>{rendered.push(v.tech);return render(v,...a)};
+          CanvasRenderingContext2D.prototype.fillText=function(s,...a){labels.push(s);return text.call(this,s,...a)};
+        }""")
+        p.wait_for_timeout(900)
+        for mode in ('split','curtain'):
+            case=f'{w}x{h} {mode}'
+            if mode=='curtain':
+                act('#compareMode [data-mode=curtain]');p.evaluate('lab.cut(34.5)');p.wait_for_timeout(200)
+            p.locator('#swapCompare').scroll_into_view_if_needed()
+            check(f'{case} Swap and layout controls fit and are clickable',p.evaluate("""min=>{
+              const a=compareMode.getBoundingClientRect(),b=swapCompare.getBoundingClientRect();
+              return a.right<b.left&&a.top===b.top&&a.height===b.height&&b.height>=min&&
+                panel.scrollWidth===panel.clientWidth&&document.documentElement.scrollWidth===innerWidth&&
+                !swapCompare.closest('[role=radiogroup]')&&[...compareMode.children,swapCompare].every(el=>{
+                  const r=el.getBoundingClientRect();
+                  return el.scrollWidth<=el.clientWidth&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                });
+            }""",44 if w==390 else 36))
+            before=p.evaluate(snapshot)
+            csv=p.evaluate('lab.damageCsv()')
+            p.evaluate('()=>{window.prev=lab.views.slice();rendered.length=labels.length=0}')
+            act('#swapCompare')
+            p.wait_for_function('rendered.length>0');p.wait_for_timeout(350)
+            after=p.evaluate(snapshot)
+            tech,other=before['picks'][::-1]
+            check(f'{case} reuses both views, preserves exact moment, camera, cut and settings',
+                  p.evaluate('lab.views[0]===prev[1]&&lab.views[1]===prev[0]') and
+                  after['state']==dict(before['state'],tech=tech,other=other) and
+                  all(after[k]==before[k] for k in ('clock','goal','runs','boxes','orbit')))
+            check(f'{case} techniques, chart, stats and URL follow A/B',
+                  all(after[k]==before[k][::-1] for k in ('labels','picks','stats','curves')) and
+                  after['query']=={**before['query'],'tech':tech,'with':other} and
+                  p.evaluate('lab.link(true)===location.href'))
+            check(f'{case} renders one frame in swapped order and then idles',p.evaluate('rendered')==[tech,other] and p.text_content('#fps')=='–')
+            p.screenshot(path=f'shots/swap-{w}-{mode}.png')
+            # Check the labels actually painted into the PNG and all CSV values, including blank cells.
+            with p.expect_download() as save:act('#savePng')
+            png=save.value
+            base=f'deform-reactor-{tech}-vs-{other}'
+            check(f'{case} Save PNG follows A/B',png.suggested_filename==base+'-1.24s.png' and
+                  p.evaluate('labels')==after['labels'] and png_nonblank(*read_png(png.path())))
+            with p.expect_download() as export:act('#exportCsv')
+            rows=[line.split(',') for line in csv.splitlines()]
+            check(f'{case} Export CSV follows A/B',export.value.suggested_filename==base+'.csv' and
+                  export.value.path().read_text().splitlines()==[','.join(r[:1]+r[4:]+r[1:4]) for r in rows])
+        if not mobile:
+            # With Cutaway off the two techniques draw different numbers of triangles.
+            p.uncheck('#cutaway');p.wait_for_timeout(200)
+            p.focus('#swapCompare');p.keyboard.press('Space');p.wait_for_timeout(200)
+            check('Space swaps without playing and the triangle count follows A',p.evaluate("""()=>{
+              const [a,b]=lab.views.map(v=>Math.round(v.model.triangles/1000));
+              return !lab.state.playing&&lab.state.tech==='rigid'&&a!==b&&fine.textContent.includes(a+'k triangles');
+            }"""))
+            p.keyboard.press('Space')
+            p.click('#play')
+            check('Swap while playing preserves the clock and syncs URL immediately',p.evaluate("""()=>{
+              const t=lab.state.t;lab.swapCompare();
+              return lab.state.playing&&lab.state.t===t&&location.href===lab.link(false)&&lab.state.tech==='rigid';
+            }"""))
+            p.wait_for_function('lab.state.t>1.3');p.click('#play');settle(p)
+            check('both views continue together',p.evaluate('lab.views.every(v=>v.run.t===lab.state.t)'))
+            check('Swap preserves an unfinished bake and seek',p.evaluate("""()=>{
+              other.value='baked';other.dispatchEvent(new Event('change'));
+              const v=lab.views[1],goal=lab.goal;lab.swapCompare();
+              return goal!==null&&lab.goal===goal&&lab.views[0]===v&&v.run.ready<1;
+            }"""))
+            landed=settle(p)
+            check('bake lands in swapped order at the same moment',landed['tech']==['baked','rigid'] and
+                  landed['runs']==[landed['t']]*2 and not landed['play'])
+            p.uncheck('#compare');settle(p)
+            check('single view hides Swap and ignores the API',p.evaluate("""()=>{
+              const v=lab.views[0],href=location.href;lab.swapCompare();
+              return swapCompare.hidden&&lab.views.length===1&&lab.views[0]===v&&location.href===href;
+            }"""))
+        p.close()
+    check(f'no Swap console or page errors ({errors})',not errors)
+
 def damage(b):
     """Damage over time chart: single & A/B curves, metric tabs, click/drag/keyboard scrub, idle 0-render, and mobile layouts."""
     rows_fn=lambda page:len({round(c/16) for c in page.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
@@ -1811,6 +1914,7 @@ with sync_playwright() as pw:
     if 'cam' in parts:cam(b)
     if 'plates' in parts:plates(b)
     if 'wipe' in parts:wipe(b)
+    if 'swap' in parts:swap(b)
     if 'damage' in parts:damage(b)
     if 'cutaway' in parts:cutaway(b)
     if 'materials' in parts:materials(b)
