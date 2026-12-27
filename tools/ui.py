@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|plates|wipe|swap|damage|cutaway|materials|loop ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','plates','wipe','swap','damage','cutaway','materials','loop']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -793,6 +793,134 @@ def cam(b):
     rows_l=len({round(c/16) for c in pp.evaluate('[...document.querySelectorAll("footer > *")].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})')})
     check(f'phone 844x390 landscape angles >=36px, zero overflow, 1 footer row ({pl}, rows={rows_l})',pl['minH']>=36 and pl['wide']==0 and rows_l==1)
     pctx.close()
+def orbit(b):
+    """Turntable moves only the camera and keeps the two views on the same frame."""
+    os.makedirs('shots',exist_ok=True)
+    errors=[]
+    hook="""()=>{
+      const render=lab.stage.render.bind(lab.stage),v=lab.views[0],pose=v.skin.pose.bind(v.skin);
+      window.renders=window.poses=0;
+      window.pairs=[];
+      v.skin.pose=(...a)=>{poses++;return pose(...a)};
+      lab.stage.render=(view,...a)=>{
+        render(view,...a);renders++;
+        const cam=lab.stage.camera;
+        const sample={yaw:lab.orbit.yaw,eye:cam.position.toArray(),rot:cam.quaternion.toArray()};
+        if(view===lab.views[0])window.firstView=sample;
+        else pairs.push([firstView,sample]);
+      };
+    }"""
+    on="""lab.state.orbitAuto&&lab.orbit()&&document.getElementById('orbit').checked&&
+        new URLSearchParams(location.search).get('orbit')==='1'&&!document.querySelector('#angles [aria-pressed=true]')"""
+    off="""!lab.state.orbitAuto&&!lab.orbit()&&!document.getElementById('orbit').checked&&
+        !new URLSearchParams(location.search).has('orbit')"""
+    for w,h in [(1440,900),(390,844)]:
+        mobile=w==390
+        ctx=b.new_context(viewport={'width':w,'height':h},permissions=['clipboard-read','clipboard-write'],
+                          reduced_motion='no-preference',**(touch if mobile else {}))
+        p=ctx.new_page()
+        p.on('pageerror',lambda e:errors.append(str(e)))
+        p.on('console',lambda m:errors.append(m.text[:300]) if m.type=='error' else None)
+        act=p.tap if mobile else p.click
+        def moving(label,playing=False):
+            yaw,t=p.evaluate('[lab.orbit.yaw,lab.state.t]')
+            p.wait_for_function('y=>lab.orbit.yaw>y+.035',arg=yaw,timeout=5000)
+            st=p.evaluate(now)
+            check(f'{w} {label}',p.evaluate(on) and st['play']==playing and
+                  (st['t']>t if playing else st['t']==t and all(r==t for r in st['runs'])))
+        def quiet(label):
+            # A preset or a media change wakes one final frame. The fps meter
+            # may still show a dash if the turn lasted less than half a second.
+            p.evaluate('()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))')
+            p.wait_for_function("document.getElementById('fps').textContent==='–'")
+            sample='[lab.orbit.yaw,lab.state.t,renders]'
+            before=p.evaluate(sample);p.wait_for_timeout(350);after=p.evaluate(sample)
+            check(f'{w} {label} ({before} -> {after})',after==before and p.evaluate(off))
+        def controls():
+            if mobile:act('#more');p.wait_for_timeout(280)
+            p.evaluate('panel.scrollTop=panel.scrollHeight')
+        p.goto(url+'?detail=low&cut=side&t=1.5');p.wait_for_function('window.lab');settle(p)
+        p.evaluate(hook)
+        quiet('off by default with zero idle renders')
+        controls();act('#orbit')
+        moving('checkbox turns a paused hull')
+        check(f'{w} Turntable, angle buttons and shortcuts fit',p.evaluate("""mobile=>{
+          const box=document.querySelector('#orbit').parentElement,r=box.getBoundingClientRect();
+          return r.height>=(mobile?44:36)&&r.bottom<=angles.getBoundingClientRect().top&&
+            box.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))&&
+            panel.scrollWidth===panel.clientWidth&&document.documentElement.scrollWidth===innerWidth&&
+            (mobile?keys.offsetHeight===0:[...keys.querySelectorAll('kbd')].some(k=>k.textContent==='O'&&k.offsetWidth));
+        }""",mobile))
+        p.screenshot(path=f'shots/orbit-{w}-view.png',scale='css')
+        p.evaluate('window.poses=0')
+        moving('continues rotating at the same moment')
+        check(f'{w} settled rotation reuses the posed hull',p.evaluate('poses===0'))
+        p.keyboard.press('o')
+        quiet('O stops without leaving a render loop')
+        p.focus('#speed');p.keyboard.press('o')
+        check(f'{w} O leaves other inputs alone',p.evaluate(off))
+        if mobile:act('#closePanel')
+        p.focus('#play')
+        p.keyboard.press('Shift+o')
+        moving('O starts with button focus')
+        act('#play');moving('single view during playback',True);act('#play')
+        if mobile:
+            session=ctx.new_cdp_session(p)
+            # Release at rest so Chromium doesn't consume the next tap to cancel a fling.
+            for kind,x in [('touchStart',90),('touchMove',110),('touchMove',130),('touchMove',150),('touchEnd',None)]:
+                session.send('Input.dispatchTouchEvent',{'type':kind,'touchPoints':[{'x':x,'y':305}] if x else []})
+                p.wait_for_timeout(170 if x==150 else 45)
+        else:
+            p.mouse.move(350,400);p.mouse.down()
+            check('mouse grab stops before the first move',p.evaluate(off))
+            p.mouse.move(420,400,steps=4);p.mouse.up()
+        quiet('manual drag stops rotation')
+        check(f'{w} callable camera API works after a drag',p.evaluate('lab.orbit(true)'))
+        moving('resumes after drag')
+        controls();act('#angles [data-angle=side]')
+        quiet('preset stops rotation')
+        check(f'{w} Side stays selected',p.evaluate("lab.orbit.angle==='side'&&lab.orbit.yaw===0"))
+        act('#orbit');act('#compare');settle(p)
+        moving('both side-by-side views rotate while paused')
+        act('#play');moving('side-by-side playback',True);act('#play')
+        check(f'{w} both views get the same yaw',p.evaluate('pairs.length>1&&pairs.every(([a,b])=>a.yaw===b.yaw)'))
+        act('#compareMode [data-mode=curtain]')
+        if mobile:act('#closePanel');p.wait_for_timeout(300)
+        p.evaluate('window.pairs=[]')
+        moving('paused Curtain')
+        p.screenshot(path=f'shots/orbit-{w}-curtain.png',scale='css')
+        act('#play');moving('playing Curtain',True)
+        check(f'{w} Curtain cameras stay locked',p.evaluate('pairs.length>1&&pairs.every(([a,b])=>JSON.stringify(a)===JSON.stringify(b))'))
+        act('#play');t=p.evaluate('lab.state.t')
+        with p.expect_download():
+            saved=p.evaluate("""()=>{
+              const yaw=lab.orbit.yaw,t=lab.state.t;
+              lab.savePng();
+              return lab.orbit.yaw===yaw&&lab.state.t===t&&lab.orbit();
+            }""")
+        check(f'{w} Save PNG keeps rotation and time unchanged during capture',saved)
+        act('#share');p.wait_for_function("share.getAttribute('aria-label')==='Link copied'")
+        link=p.evaluate('navigator.clipboard.readText()')
+        check(f'{w} copied the paused turn with both views',link==p.evaluate('lab.link(true)') and 'orbit=1' in link and 'wipe=1' in link)
+        p.goto(link);p.wait_for_function('window.lab');settle(p);p.evaluate(hook)
+        moving('reopened link turns with time paused')
+        check(f'{w} link preserves the moment',abs(p.evaluate('lab.state.t')-t)<.001)
+        p.evaluate("""()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});
+          document.dispatchEvent(new Event('visibilitychange'));window.renders=0}""")
+        p.wait_for_timeout(350)
+        check(f'{w} hidden tab sleeps even with Turntable on',p.evaluate('renders===0&&lab.orbit()'))
+        p.evaluate("()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))}")
+        moving('visible tab resumes rotation')
+        p.emulate_media(reduced_motion='reduce')
+        quiet('switching to reduced motion stops rotation')
+        p.goto(link);p.wait_for_function('window.lab');settle(p);p.evaluate(hook)
+        quiet('reduced motion ignores incoming orbit=1')
+        p.keyboard.press('o');moving('explicit opt-in overrides reduced motion')
+        p.evaluate('lab.controls()')
+        quiet('Reset camera stops rotation')
+        ctx.close()
+    check(f'Turntable has no page or console errors {errors}',not errors)
+
 def png_diff_ratio(path_a,path_b,x0=0,x1=None):
     wa,ha,ba,ra=read_png(path_a);wb,hb,bb,rb=read_png(path_b)
     if (wa,ha)!=(wb,hb):return 1.0
@@ -1138,7 +1266,7 @@ def swap(b):
     os.makedirs('shots',exist_ok=True)
     errors=[]
     snapshot="""()=>({
-      state:{...lab.state},orbit:lab.orbit,clock:clock.textContent,goal:lab.goal,
+      state:{...lab.state},orbit:{...lab.orbit},clock:clock.textContent,goal:lab.goal,
       boxes:lab.views.map(v=>[v.rect,v.scissor]),runs:lab.views.map(v=>v.run.t),
       labels:[nameA.textContent,nameB.textContent],
       stats:[...damageStats.tBodies[0].rows].map(r=>r.textContent),
@@ -1912,6 +2040,7 @@ with sync_playwright() as pw:
     if 'panel' in parts:panel(b)
     if 'png' in parts:png(b)
     if 'cam' in parts:cam(b)
+    if 'orbit' in parts:orbit(b)
     if 'plates' in parts:plates(b)
     if 'wipe' in parts:wipe(b)
     if 'swap' in parts:swap(b)

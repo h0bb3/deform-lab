@@ -10,6 +10,7 @@ import {scenarios,inward,place} from './scenarios.js';
 import {LiveRun,BakedRun,Story} from './runs.js';
 import {ChunkRun} from './chunks.js';
 import {buildDamageCsv} from './damage.js';
+import {stepOrbit,turnDistance} from './orbit.js';
 import {clamp,mix,smooth} from './util.js';
 
 const $=id=>document.getElementById(id),query=new URLSearchParams(location.search);
@@ -25,7 +26,10 @@ const materials={
   glass:{strength:40,ductility:12,title:'Brittle shattering hull (0.76× strength, 8% stretch)'},
   alloy:{strength:28,ductility:82,title:'Soft ductile alloy (0.54× strength, 42% stretch)'},
 };
-const small=matchMedia('(max-width:820px),(max-height:480px)'),narrow=matchMedia('(max-width:560px),(max-width:740px) and (max-height:480px)'),shortTear=matchMedia('(max-width:740px) and (max-height:480px)'),reducedMotion=matchMedia('(prefers-reduced-motion:reduce)'),touch=matchMedia('(pointer:coarse)').matches;
+const small=matchMedia('(max-width:820px),(max-height:480px)'),narrow=matchMedia('(max-width:560px),(max-width:740px) and (max-height:480px)'),shortTear=matchMedia('(max-width:740px) and (max-height:480px)'),touch=matchMedia('(pointer:coarse)').matches;
+const motionPreference=matchMedia('(prefers-reduced-motion:reduce)');
+// Polling .matches in the render loop can swallow the change event in Chromium.
+let reducedMotion=motionPreference.matches;
 const pick=(v,list,other)=>list.includes(v)?v:other;
 const techList=Object.keys(techniques);
 const homeSource=Object.fromEntries(Object.entries(scenarios).map(([k,s])=>[k,[...s.source]]));
@@ -52,7 +56,7 @@ const state={
   size:slider('size',50),strength:slider('strength',50),ductility:slider('ductility',50),energy:slider('energy',50),speed:slider('speed',60),
   pace:query.get('pace')==='real'?'real':'cinematic',stress:flag('stress'),plates:flag('plates'),
   ...startCut,loop:flag('loop'),quality:pick(query.get('detail'),['low','medium','high'],'auto'),
-  t:-1.6,playing:true,
+  orbitAuto:flag('orbit')&&!reducedMotion,t:-1.6,playing:true,
 };
 const rawAt=query.get('at');
 if(rawAt&&scenarios[state.scene].movable){
@@ -268,6 +272,7 @@ function linkFor(includeTime=false){
   if(state.plates)q.set('plates','1');
   if(state.cutaway)q.set('cut',state.cutDepth===CUT_DEFAULT?state.cutAxis:`${state.cutAxis}-${state.cutDepth}`);
   if(state.loop)q.set('loop','1');
+  if(state.orbitAuto)q.set('orbit','1');
   if(state.quality!=='auto')q.set('detail',state.quality);
   if(sourceMoved())q.set('at',def.source.map(v=>+v.toFixed(1)).join(','));
   if(includeTime){
@@ -332,7 +337,7 @@ function restart(at=null,digits=1){
 function loopRestart(){
   const def=scenarios[state.scene];
   shake=0;clockDigits=1;goal=null;kept=false;
-  if(!orbit.held)orbit.idle=0;
+  if(!orbit.held&&orbit.angle==='quarter')orbit.idle=0;
   state.t=def.pace[0][0];state.playing=true;
   for(const v of views)v.reset();
   readout(state.t);
@@ -479,14 +484,14 @@ function applyCut(){
   const [x,y,z,w]=cutPlane();
   stage.u.uCut.value.set(x,y,z,w);
 }
-function renderStill(){
+function renderStill(dt=0){
   const k=orbit.target,far=shadowRadius();
   stage.u.uStressView.value=state.stress?1:0;
   stage.u.uPlateGrid.value=state.plates?1:0;
   applyCut();
   stage.u.uDetail.value=clamp(metres()/1200,.35,5);
   stage.u.uStreak.value=.05;
-  stepCamera(0,true);
+  stepCamera(dt,dt===0);
   for(const v of views){
     stage.u.uTime.value=v.run.t;aim(state.t,v);
     const [,,sw,sh]=v.scissor??v.rect;
@@ -578,11 +583,24 @@ function syncAngles(){
 function clearAngle(){
   if(orbit?.angle){orbit.angle=null;syncAngles();}
 }
+function setOrbit(on){
+  if(typeof on==='boolean'&&on!==state.orbitAuto){
+    state.orbitAuto=$('orbit').checked=on;
+    if(on){clearAngle();wake();}
+    pushUrl(true);
+  }
+  return state.orbitAuto;
+}
 function setAngle(name='quarter'){
+  if(orbit)setOrbit(false);
   const preset=angleList.includes(name)?name:'quarter';
   const def=scenarios[state.scene],spec=angleSpec(preset,def);
   const target=spec.target?new Vector3(...spec.target):views[0]?.centre.clone()??new Vector3(...def.camera.target);
-  orbit={yaw:spec.yaw,pitch:spec.pitch,dist:spec.dist,target,held:false,push:0,idle:0,preset,angle:preset};
+  // Keep the writable lab.orbit.yaw, .target and .raw API for still scripts.
+  orbit=Object.assign(on=>setOrbit(on),{
+    yaw:spec.yaw,pitch:spec.pitch,dist:spec.dist,target,held:false,push:0,idle:0,
+    turnTime:0,turnScale:1,preset,angle:state.orbitAuto?null:preset,
+  });
   syncAngles();
   wake();
 }
@@ -597,7 +615,11 @@ function closePanel(returnFocus=false){
   layout();
 }
 const fingers=new Map();
-view.addEventListener('pointerdown',e=>{view.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY,e.button]);orbit.held=true;if(small.matches&&document.body.classList.contains('open'))closePanel();});
+view.addEventListener('pointerdown',e=>{
+  setOrbit(false);
+  view.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY,e.button]);orbit.held=true;
+  if(small.matches&&document.body.classList.contains('open'))closePanel();
+});
 for(const n of ['pointerup','pointercancel'])view.addEventListener(n,e=>fingers.delete(e.pointerId));
 view.addEventListener('pointermove',e=>{
   const p=fingers.get(e.pointerId);if(!p)return;
@@ -614,7 +636,7 @@ view.addEventListener('pointermove',e=>{
   wake();
 });
 function pan(dx,dy){const k=orbit.dist/innerHeight*.7;orbit.target.addScaledVector(stage.u.uRight.value,-dx*k).addScaledVector(stage.u.uUp.value,dy*k);}
-function onWheel(e){e.preventDefault();orbit.held=true;orbit.dist=clamp(orbit.dist*Math.exp(e.deltaY*.001),130,9000);clearAngle();wake();}
+function onWheel(e){e.preventDefault();setOrbit(false);orbit.held=true;orbit.dist=clamp(orbit.dist*Math.exp(e.deltaY*.001),130,9000);clearAngle();wake();}
 view.addEventListener('contextmenu',e=>e.preventDefault());
 view.addEventListener('wheel',onWheel,{passive:false});
 
@@ -646,10 +668,9 @@ function strikeAt(cx,cy){
 }
 let camJitter=[0,0];
 function stepCamera(dt,steady=false){
-  const o=orbit;
-  if(!steady&&!o.held&&o.preset==='quarter'&&state.pace==='cinematic'&&state.playing)o.idle+=dt;
+  if(!steady)stepOrbit(orbit,state,dt);
   if(!steady&&dt>0){shake*=Math.exp(-dt*1.6);if(shake<5e-3)shake=0;}
-  const s=!steady&&state.pace==='cinematic'&&!reducedMotion.matches?shake*shake*7:0,n=performance.now()*.001;
+  const s=!steady&&state.pace==='cinematic'&&!reducedMotion?shake*shake*7:0,n=performance.now()*.001;
   camJitter=[Math.sin(n*31)*s,Math.sin(n*37+1)*s];
 }
 function aim(t,v){
@@ -662,7 +683,13 @@ function aim(t,v){
   // Both cameras step back together when pieces fly apart.
   const apart=o.held?o.apart??1:o.apart=clamp(Math.max(...views.map(v=>v.spread())),1,1.5);
   const yaw=o.yaw+drift,pitch=o.pitch,d=raw?o.dist:o.dist*close*base.base.scale*apart;
-  cam.position.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(d).add(o.target);
+  cam.position.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
+  // Ease out of the preset. A grab freezes the current framing for manual zoom.
+  if(o.turnTime&&!o.held&&!raw){
+    const min=turnDistance(base.points,o.target.clone().add(base.base.shift),cam.position,cam.fov,base.rect[2]/base.rect[3]);
+    o.turnScale=mix(1,Math.max(1,min/d),smooth(o.turnTime,0,.6));
+  }
+  cam.position.multiplyScalar(raw?d:d*o.turnScale).add(o.target);
   const at=o.target.clone();
   const off=raw?go:[base.base.shift.x+go[0],base.base.shift.y+go[1],base.base.shift.z+go[2]];v.off=off;
   for(const p of [cam.position,at]){p.x+=off[0];p.y+=off[1];p.z+=off[2];}
@@ -672,7 +699,7 @@ function aim(t,v){
 
 let last=0,frames=0,since=0,fps=0,slow=0,scale=1,fewer=null,goal=null,kept=false,exposureTarget=1,dirty=true,raf=0,inFrame=false;
 const baking=()=>views.some(v=>v.run.bake&&v.run.ready<1);
-const shaking=()=>shake>0&&state.pace==='cinematic'&&!reducedMotion.matches;
+const shaking=()=>shake>0&&state.pace==='cinematic'&&!reducedMotion;
 const active=()=>state.playing||goal!==null||baking()||shaking()||Math.abs(exposureTarget-exposure)>=1e-3;
 function wake(){
   dirty=true;
@@ -686,16 +713,18 @@ function stopLoop(){
 function frame(now){
   raf=0;
   if(document.hidden||stage.lost){stopLoop();return;}
-  if(!dirty&&!active()){stopLoop();return;}
+  const settled=!dirty&&!active();
+  if(settled&&!state.orbitAuto){stopLoop();return;}
   dirty=false;inFrame=true;
   try{
     const dt=last?Math.min(.1,(now-last)/1000):.016;last=now;
     if(!since)since=now;
-    draw(dt);
+    // A rotating, paused hull already has its pose and textures on the GPU.
+    if(settled)renderStill(dt);else draw(dt);
     if(views.length===1&&!state.compare&&dt<.1)tally(views[0].tech,{fps:1/dt});
     frames++;if(now-since>500){fps=frames*1000/(now-since);frames=0;since=now;meter();}
   }finally{inFrame=false;}
-  if(!document.hidden&&!stage.lost&&(dirty||active()))raf||=requestAnimationFrame(frame);
+  if(!document.hidden&&!stage.lost&&(dirty||state.orbitAuto||active()))raf||=requestAnimationFrame(frame);
   else stopLoop();
 }
 function tearSource(){
@@ -968,7 +997,7 @@ function draw(dt){
     if(state.loop&&!test&&!measuring){meter();loopRestart();return;}
     state.playing=false;meter();sync(false);
   }
-  if(!state.playing&&goal===null&&(state.pace!=='cinematic'||reducedMotion.matches))shake=0;
+  if(!state.playing&&goal===null&&(state.pace!=='cinematic'||reducedMotion))shake=0;
   readout(t);
 }
 function tally(tech,m){
@@ -1011,6 +1040,7 @@ function sync(redraw=true){
   $('compare').checked=state.compare;$('other').value=state.other;$('quality').value=state.quality;$('stress').checked=state.stress;$('plates').checked=state.plates;
   $('cutaway').checked=state.cutaway;$('cutControls').hidden=!state.cutaway;
   $('loop').checked=state.loop;
+  $('orbit').checked=state.orbitAuto;
   document.querySelectorAll('#cutAxis button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.axis===state.cutAxis)));
   $('cutDepth').value=state.cutDepth;$('cutDepthOut').textContent=state.cutDepth+' %';
   $('compareMode').hidden=$('swapCompare').hidden=!state.compare;
@@ -1185,6 +1215,7 @@ function wire(){
   $('plates').onchange=e=>{state.plates=e.target.checked;sync();};
   $('cutaway').onchange=e=>{state.cutaway=e.target.checked;sync();};
   $('loop').onchange=e=>setLoop(e.target.checked);
+  $('orbit').onchange=e=>setOrbit(e.target.checked);
   document.querySelectorAll('#cutAxis button').forEach(b=>b.onclick=()=>{if(state.cutAxis!==b.dataset.axis){state.cutAxis=b.dataset.axis;sync();}});
   $('cutDepth').oninput=e=>{state.cutDepth=+e.target.value;sync();};
   $('quality').onchange=e=>{state.quality=e.target.value;choose();for(const k in costs)delete costs[k];restart();};
@@ -1224,8 +1255,10 @@ function wire(){
       stepTime((e.key==='ArrowRight'?1:-1)*(e.shiftKey?FINE_STEP:STEP),e.shiftKey,!e.repeat);
       return;
     }
-    if(e.target.matches('input,select,textarea')||e.target.isContentEditable)return;
     const k=e.key.toLowerCase();
+    const editing=e.target.matches('input,select,textarea')||e.target.isContentEditable;
+    if(k==='o'&&!e.repeat&&(!editing||e.target===$('orbit')))setOrbit(!state.orbitAuto);
+    if(editing)return;
     if(e.key===' '){if(e.target.matches('button'))return;e.preventDefault();toggle();}
     if(k==='r')restart();
     if(k==='t')jumpFirstTear();
@@ -1233,7 +1266,11 @@ function wire(){
   });
   addEventListener('resize',layout);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopLoop();else wake();});
-  reducedMotion.addEventListener('change',()=>wake());
+  motionPreference.addEventListener('change',e=>{
+    reducedMotion=e.matches;
+    if(reducedMotion)setOrbit(false);
+    wake();
+  });
   view.addEventListener('webglcontextlost',e=>{e.preventDefault();stage.lost=true;stopLoop();syncSave();failure('The graphics card dropped the page. Reload to continue.');});
 }
 async function measure(){
