@@ -2333,6 +2333,17 @@ def peak(b,*sizes):
         load('?scene=salvo&tech=bent&t=1&detail=low');p.evaluate('lab.inspectPeak()')
         gap=p.evaluate("[insStatus.textContent,insNext.getBoundingClientRect().left-insStatus.getBoundingClientRect().right,closeInspect.getBoundingClientRect().right-inspector.getBoundingClientRect().right]")
         check(f'peak {w} the longest badge clears Next {gap}',gap[0]=='Section seam' and gap[1]>=6 and gap[2]<=0)
+        # The card steps aside for the plate it would cover.
+        load('?scene=salvo&tech=bent&t=1&detail=low');clear=[];sides=set()
+        for ang in ('quarter','side','top','bow'):
+            p.evaluate(f"lab.inspect(null);lab.angle('{ang}')");p.wait_for_timeout(200);p.evaluate('lab.inspectPeak()')
+            for _ in range(5):
+                p.wait_for_timeout(60)
+                hit=p.evaluate("(()=>{const v=lab.views[0],a=v.outline.ringAt,q=lab.stage.camera.position.clone().set(a.x,a.y,a.z).project(lab.stage.camera),d=lab.stage.dpr,x=(v.rect[0]+(q.x+1)/2*v.rect[2])/d,y=innerHeight-(v.rect[1]+(q.y+1)/2*v.rect[3])/d,r=inspector.getBoundingClientRect();return {free:!(x>r.left&&x<r.right&&y>r.top&&y<r.bottom),side:inspector.className,in:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight}})()")
+                clear.append(hit['free'] and hit['in'] and p.evaluate("getComputedStyle(document.querySelector('#scenes button')).visibility==='visible'"));sides.add(hit['side'])
+                if 'left' in hit['side']:p.screenshot(path=f'shots/peak-{w}-left.png')
+                p.evaluate('lab.nextPeak()')
+        check(f'peak {w} the card never covers the listed plate {sides}',all(clear))
         for q in ('scene=reactor&cut=side&t=2','scene=reactor&cut=slice&t=2','scene=well&t=4'):
             load('?detail=low&'+q);a=press()
             drawn=p.evaluate("(()=>{const v=lab.views[0],s=v.s,i=lab.inspect().index,c=lab.stage.u.uCut.value,r=s.centre;return !lab.inspect().consumed&&(c.x*r[i*3]+c.y*r[i*3+1]+c.z*r[i*3+2]<=c.w+.5)})()")

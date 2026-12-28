@@ -293,6 +293,10 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   #closeInspect{min-height:36px;min-width:36px;margin:-4px -4px -4px 0}
   .insGrid{grid-template-columns:1fr 1fr;gap:4px 10px}
 }
+@media (min-width:821px),(orientation:landscape){
+  #inspector.peak.left,body:has(#split:not([hidden]):not(.wipe)) #inspector.peak.left{left:12px;right:auto}
+}
+@media (max-height:480px){body:has(#inspector.left:not([hidden])) :is(h1,#line){visibility:hidden}}
 body.plain #note{left:50%;top:45%}
 @media (hover:none) and (pointer:coarse){#keys{display:none}}
 @media (prefers-reduced-motion:reduce){#panel,#split.wipe::before,#split.wipe b,#curtain .grip,#damageDetails summary::after,#insBar{transition:none}}

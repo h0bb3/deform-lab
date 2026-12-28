@@ -732,7 +732,7 @@ function clearInspect(redraw=true){
   if(!inspected)return;
   inspected=null;inspectKey='';
   $('inspector').hidden=true;
-  $('inspector').classList.remove('top');
+  $('inspector').classList.remove('top','left');
   for(const v of views)v.outline.hide();
   if(redraw)wake();
 }
@@ -770,7 +770,7 @@ function updateInspect(force=false){
   const stackedTop=multi&&!state.wipe&&small.matches&&innerHeight>innerWidth&&viewIdx===1;
   const barPct=info.hasSim?Math.round(info.tearRatio*100):0;
   const barCls=info.statusKey==='torn'||info.statusKey==='detached'?'torn':info.tearRatio>=.5?'warn':'';
-  const key=`${info.id}|${info.status}|${zoneTxt}|${strainTxt}|${limitTxt}|${heatTxt}|${distTxt}|${info.distLabel}|${barPct}|${barCls}|${multi?viewIdx+':'+techName:'-'}|${stackedTop?1:0}|${info.note??''}`;
+  const key=`${info.id}|${info.status}|${zoneTxt}|${strainTxt}|${limitTxt}|${heatTxt}|${distTxt}|${info.distLabel}|${barPct}|${barCls}|${multi?viewIdx+':'+techName:'-'}|${stackedTop?1:0}${innerHeight>innerWidth?1:0}|${info.note??''}`;
   if(!force&&key===inspectKey)return;
   inspectKey=key;
   const tw=$('insTechWrap'),sw=$('insSw');
@@ -788,7 +788,10 @@ function updateInspect(force=false){
   $('insDistLabel').textContent=info.distLabel;
   $('insDist').textContent=distTxt;
   const noteEl=$('insNote');noteEl.hidden=!info.note;if(info.note)noteEl.textContent=info.note;
-  $('inspector').classList.toggle('top',stackedTop);
+  // Upright phones swap bottom for top, the rest right for left.
+  const away=Boolean(inspected.peak?.away),upright=small.matches&&innerHeight>innerWidth;
+  $('inspector').classList.toggle('top',stackedTop!==(away&&upright));
+  $('inspector').classList.toggle('left',away&&!upright);
   $('inspector').hidden=false;
 }
 function pickAt(cx,cy,shellOnly=false){
@@ -815,15 +818,21 @@ function peakView(){
   const list=views.filter(v=>canRank(v)&&v.seen>=-8);
   return list.find(v=>v.tech===inspected?.tech)??list.find(v=>(v.scissor??v.rect)[2]>0)??list[0]??null;
 }
-// A listed plate may lie on the covered side of the curtain: draw it just past.
+// A listed plate must be seen: draw the curtain just past it, and put the card on
+// the other side when it would cover the ring.
 function uncover(v,plate){
-  if(!isWipe())return;
   stepCamera(0,true);aim(state.t,v);
   const cam=stage.camera,at=new Vector3(),{x,q}=v.run;
   cam.aspect=v.rect[2]/v.rect[3];cam.updateProjectionMatrix();cam.updateMatrixWorld();
   for(let k=0;k<4;k++){const n=q[plate*4+k]*3;at.x+=x[n]/4;at.y+=x[n+1]/4;at.z+=x[n+2]/4;}
-  const pct=(at.project(cam).x+1)*50,room=2600/innerWidth;
-  setCut(v===views[0]?Math.max(state.cut,pct+room):Math.min(state.cut,pct-room));
+  at.project(cam);
+  if(isWipe()){
+    const pct=(at.x+1)*50,room=2600/innerWidth;
+    setCut(v===views[0]?Math.max(state.cut,pct+room):Math.min(state.cut,pct-room));
+  }
+  const X=(v.rect[0]+(at.x+1)/2*v.rect[2])/stage.dpr,Y=innerHeight-(v.rect[1]+(at.y+1)/2*v.rect[3])/stage.dpr;
+  const r=$('inspector').getBoundingClientRect(),near=24;
+  if(X>r.left-near&&X<r.right+near&&Y>r.top-near&&Y<r.bottom+near){inspected.peak.away=true;updateInspect(true);}
 }
 function syncPeak(){
   const btn=$('inspectPeak'),v=peakView(),ok=Boolean(v&&!baking()&&v.run.t>0);
