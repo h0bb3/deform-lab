@@ -2263,7 +2263,13 @@ def compare_plate(b):
     hook="""()=>{
       window.drawn=[];
       const render=lab.stage.render.bind(lab.stage);
-      lab.stage.render=(v,opt)=>{drawn.push([v.tech,lab.stage.u.uPick.value,v.outline.visible]);return render(v,opt)};
+      lab.stage.render=(v,opt)=>{
+        drawn.push([v.tech,lab.stage.u.uPick.value,v.outline.visible]);
+        render(v,opt);
+        const [x,y,w,h]=v.rect,{camera,dpr}=lab.stage,a=v.outline.ringAt;
+        const at=camera.position.clone().set(a.x,a.y,a.z).project(camera);
+        v.marker=[(x+(at.x+1)*w/2)/dpr,innerHeight-(y+(at.y+1)*h/2)/dpr];
+      };
     }"""
     read="""()=>{
       const i=lab.inspect(),r=inspector.getBoundingClientRect(),rows=[...insCompare.rows].map(tr=>[...tr.cells].slice(1).map(c=>c.textContent));
@@ -2336,16 +2342,29 @@ def compare_plate(b):
         p.evaluate("document.activeElement?.blur()");p.keyboard.press('h');p.wait_for_timeout(250)
         check(f'plate {w} H hides both markers and table',p.evaluate("getComputedStyle(inspector).display==='none'&&lab.views.every(v=>!v.outline.visible)"))
         p.keyboard.press('h');p.wait_for_timeout(250)
-        if not mobile:
+        if w!=844:
+            if mobile:click('#more');p.wait_for_timeout(450)
             p.evaluate('drawn.length=0')
             with p.expect_download() as dl:p.evaluate('lab.savePng()')
-            dl.value.save_as('shots/plate-clean.png')
-            check('plate PNG omits both markers and restores them on screen',p.evaluate("drawn.slice(0,2).every(([,i,on])=>i===-1&&!on)&&drawn.length===4&&drawn.slice(2).every(([,i,on])=>i===lab.inspect().index&&on)"))
+            dl.value.save_as(f'shots/plate-{w}-clean.png')
+            check(f'plate {w} PNG omits both markers and restores them on screen',p.evaluate("drawn.slice(0,2).every(([,i,on])=>i===-1&&!on)&&drawn.length===4&&drawn.slice(2).every(([,i,on])=>i===lab.inspect().index&&on)"))
+            if mobile:click('#closePanel');p.wait_for_timeout(350)
+        if not mobile:
             p.evaluate("lab.swapCompare();lab.inspectPeak()");a=look()
-            p.select_option('#other','baked');settle(p);baked=look()
-            check('plate change to Baked compares the same first tear',baked['marked'] and baked['id']==a['id'] and baked['rows'][0][1]=='B Baked'
+            def replace_b(tech):
+                return p.evaluate("""tech=>{
+                  other.value=tech;other.dispatchEvent(new Event('change'));
+                  const rows=[...insCompare.tBodies[0].rows];
+                  return [rows[1].cells[2].textContent,rows.every(r=>r.cells[3].textContent==='–')];
+                }""",tech)
+            p.evaluate("lab.inspect(lab.inspect().index,'bent')")
+            check('plate B masks deltas while baking',replace_b('baked')==['Baking…',True])
+            settle(p);baked=look()
+            check('plate change to Baked keeps B selected and compares the same first tear',baked['marked'] and baked['id']==a['id'] and baked['tech']=='baked' and baked['rows'][0][1]=='B Baked'
                   and baked['rows'][2][0]==baked['rows'][2][1] and baked['rows'][2][2]=='0.00 s')
-            p.click('#swapCompare');p.select_option('#other','rigid');settle(p);rigid=look()
+            p.click('#swapCompare')
+            check('plate B masks deltas while joining',replace_b('rigid')==['Syncing…',True])
+            settle(p);rigid=look()
             check('plate Baked vs Rigid has no invented fracture',rigid['marked'] and rigid['rows'][0][0:2]==['A Baked','B Rigid'] and rigid['rows'][2][2]=='A only')
             p.evaluate("lab.cutaway(true,'side',100)");p.wait_for_timeout(250)
             check('plate Cutaway hides both contours and deltas',p.evaluate("lab.views.every(v=>!v.outline.visible)&&[...insCompare.rows[2].cells].slice(1).map(c=>c.textContent).join()==='Clipped,Clipped,–'"))
@@ -2358,6 +2377,22 @@ def compare_plate(b):
             slide(p,'time',0);settle(p)
             check('plate well rewind restores both sides',look()['marked'])
             idle_after('well rewind')
+        if w==844:
+            # Pan so plate #651 is under the default card in Live but clear in Bent.
+            load('scene=reactor&tech=bent&with=live&t=1.8')
+            p.evaluate("lab.orbit.target.y+=180;lab.inspect(650,'bent')")
+            for swapped in [False,True]:
+                if swapped:p.click('#more');p.click('#swapCompare');p.click('#closePanel')
+                p.wait_for_timeout(350)
+                free=p.evaluate("""()=>{
+                  const r=inspector.getBoundingClientRect();
+                  return lab.views.every(v=>{
+                    const [x,y]=v.marker;
+                    return v.outline.visible&&(x<r.left-15||x>r.right+15||y<r.top-15||y>r.bottom+15);
+                  })&&lab.inspect().id===651&&lab.inspect().tech==='bent';
+                }""")
+                check(f'plate landscape leaves both markers clear after {"Swap" if swapped else "pick"}',free)
+                p.screenshot(path=f'shots/plate-844-{"swapped" if swapped else "aside"}.png')
         check(f'plate {w} no browser errors {errors}',not errors)
         ctx.close()
 

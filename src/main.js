@@ -425,6 +425,7 @@ function setCut(pct){
   syncCurtain();
   const box=viewBox(false);
   views.forEach((v,i)=>v.scissor=box.scissors[i]);
+  if(inspected)inspected.placed=false;
   wake();
 }
 function setCompareMode(mode){
@@ -454,6 +455,7 @@ function layout(){
   else document.documentElement.style.removeProperty('--note-y');
   views.forEach((v,i)=>{v.rect=box.rects[i];v.scissor=box.scissors[i];});
   positionSplit();
+  if(inspected)inspected.placed=false;
   updateInspect();
   wake();
 }
@@ -608,6 +610,7 @@ function syncAngles(){
   document.querySelectorAll('#angles button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.angle===orbit?.angle)));
 }
 function clearAngle(){
+  if(inspected)inspected.placed=false;
   if(orbit?.angle){orbit.angle=null;syncAngles();}
 }
 function setOrbit(on){
@@ -622,6 +625,7 @@ function setOrbit(on){
   return state.orbitAuto;
 }
 function setAngle(name='quarter'){
+  if(inspected)inspected.placed=false;
   if(orbit)setOrbit(false);
   const preset=angleList.includes(name)?name:'quarter';
   const def=scenarios[state.scene],spec=angleSpec(preset,def);
@@ -803,7 +807,7 @@ function updateInspect(force=false){
   const multi=views.length>1,viewIdx=views.indexOf(v),cut=cutPlane(),length=metres();
   const pair=views.map(view=>inspectPlate(view,inspected.plate,length,cut)),info=pair[viewIdx];
   const card=$('inspector'),upright=small.matches&&innerHeight>innerWidth;
-  const away=Boolean(inspected.peak?.away);
+  const away=Boolean(inspected.away&&(multi||inspected.peak));
   card.classList.toggle('top',away&&upright);
   card.classList.toggle('left',away&&!upright);
   card.classList.toggle('compare',multi);
@@ -872,21 +876,47 @@ function peakView(){
   const list=views.filter(v=>canRank(v)&&v.seen>=-8);
   return list.find(v=>v.tech===inspected?.tech)??list.find(v=>(v.scissor??v.rect)[2]>0)??list[0]??null;
 }
-// A listed plate must be seen: draw the curtain just past it, and put the card on
-// the other side when it would cover the ring.
+// Draw the curtain past a newly listed plate. Manual picks leave it where it is.
 function uncover(v,plate){
+  if(!isWipe())return;
   stepCamera(0,true);aim(state.t,v);
   const cam=stage.camera,at=new Vector3(),{x,q}=v.run;
   cam.aspect=v.rect[2]/v.rect[3];cam.updateProjectionMatrix();cam.updateMatrixWorld();
   for(let k=0;k<4;k++){const n=q[plate*4+k]*3;at.x+=x[n]/4;at.y+=x[n+1]/4;at.z+=x[n+2]/4;}
   at.project(cam);
-  if(isWipe()){
-    const pct=(at.x+1)*50,room=2600/innerWidth;
-    setCut(v===views[0]?Math.max(state.cut,pct+room):Math.min(state.cut,pct-room));
+  const pct=(at.x+1)*50,room=2600/innerWidth;
+  setCut(v===views[0]?Math.max(state.cut,pct+room):Math.min(state.cut,pct-room));
+}
+// Sample each ring with its own camera immediately after drawing. Only move
+// the card on a pick, a layout or camera change, or a completed seek.
+function ringBounds(v){
+  const {camera,dpr}=stage,[x,y,w,h]=v.rect,[sx,,sw]=v.scissor;
+  const a=v.outline.ringAt,p=new Vector3(a.x,a.y,a.z).applyMatrix4(camera.matrixWorldInverse);
+  const radius=Math.max(15*dpr,camera.projectionMatrix.elements[5]*a.w*h/(-2*p.z))+3*dpr;
+  p.applyMatrix4(camera.projectionMatrix);
+  const cx=x+(p.x+1)*w/2,cy=innerHeight*dpr-y-(p.y+1)*h/2;
+  return {left:Math.max(sx,cx-radius)/dpr,right:Math.min(sx+sw,cx+radius)/dpr,
+    top:(cy-radius)/dpr,bottom:(cy+radius)/dpr,source:v.tech===inspected.tech};
+}
+function placeInspector(rings){
+  inspected.placed=true;
+  const upright=small.matches&&innerHeight>innerWidth;
+  if(upright&&views.length>1&&!isWipe())return; // Stacked views have a dedicated gap.
+  const card=$('inspector'),side=upright?'top':'left';
+  const grip=isWipe()&&$('curtain').firstElementChild.getBoundingClientRect();
+  const covered=()=>{
+    const r=card.getBoundingClientRect();
+    if(grip&&r.left<grip.right&&r.right>grip.left&&r.top<grip.bottom&&r.bottom>grip.top)return Infinity;
+    return rings.reduce((sum,b)=>sum+Math.max(0,Math.min(r.right,b.right)-Math.max(r.left,b.left))
+      *Math.max(0,Math.min(r.bottom,b.bottom)-Math.max(r.top,b.top))*(b.source?2:1),0);
+  };
+  card.classList.remove(side);
+  const here=covered();
+  if(here){
+    card.classList.add(side);
+    if(covered()>=here)card.classList.remove(side);
   }
-  const X=(v.rect[0]+(at.x+1)/2*v.rect[2])/stage.dpr,Y=innerHeight-(v.rect[1]+(at.y+1)/2*v.rect[3])/stage.dpr;
-  const r=$('inspector').getBoundingClientRect(),near=24;
-  if(X>r.left-near&&X<r.right+near&&Y>r.top-near&&Y<r.bottom+near){inspected.peak.away=true;updateInspect(true);}
+  inspected.away=card.classList.contains(side);
 }
 function syncPeak(){
   const btn=$('inspectPeak'),v=peakView(),ok=Boolean(v&&!baking()&&v.run.t>0);
@@ -1290,10 +1320,12 @@ function draw(dt){
     if(Math.abs(exposureTarget-exposure)<1e-3)exposure=exposureTarget;
   }
   stepCamera(dt,false);
+  const rings=inspected&&(views.length>1||inspected.peak)&&(!inspected.placed||landed)&&activePlate()>=0?[]:null;
   for(const v of views){
     stage.u.uTime.value=v.run.t;aim(t,v);applyInspectVisual(v);
     const a=performance.now(),[,,sw,sh]=v.scissor??v.rect;
     if(sw>0&&sh>0){stage.begin(v.tech);stage.render(v,{focus:k.clone().add(new Vector3(...v.off)),radius:far,exposure});stage.end();}
+    if(rings&&sw>0&&sh>0&&v.outline.visible)rings.push(ringBounds(v));
     tally(v.tech,{...(v.tech==='live'&&v.run.replayed?{}:{solve:v.run.cost}),skin:v.skinCost,draw:performance.now()-a});
   }
   stage.poll((tech,ms)=>tally(tech,{gpu:ms}));
@@ -1304,6 +1336,7 @@ function draw(dt){
   }
   if(!state.playing&&goal===null&&(state.pace!=='cinematic'||reducedMotion))shake=0;
   readout(t);
+  if(rings&&inspected)placeInspector(rings);
 }
 function tally(tech,m){
   // Only count frames after the damage starts.

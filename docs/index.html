@@ -293,6 +293,7 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   }
   body:has(#inspector.compare:not([hidden])) #split:not(.wipe) #nameA{bottom:calc(50% + 91px)}
   body:has(#inspector.compare:not([hidden])) #split:not(.wipe) #nameB{top:calc(50% + 91px)}
+  body:has(#split.wipe) #inspector.compare.top{top:calc(var(--split-top,108px) + 32px)}
 }
 @media (max-height:480px){
   header{right:auto;max-width:44vw}
@@ -332,7 +333,7 @@ body.plain header,body.plain nav,body.plain aside,body.plain footer,body.plain #
   .insGrid{grid-template-columns:1fr 1fr;gap:4px 10px}
 }
 @media (min-width:821px),(orientation:landscape){
-  #inspector.peak.left,body:has(#split:not([hidden]):not(.wipe)) #inspector.peak.left{left:12px;right:auto}
+  #inspector:is(.peak,.compare).left,body:has(#split:not([hidden]):not(.wipe)) #inspector:is(.peak,.compare).left{left:12px;right:auto}
 }
 @media (max-height:480px){body:has(#inspector.left:not([hidden])) :is(h1,#line){visibility:hidden}}
 body.plain #note{left:50%;top:45%}
@@ -476,6 +477,6 @@ body.plain #note{left:50%;top:45%}
   <p id="insNote" hidden></p>
 </div>
 <span id="announced" class="sr" role="status"></span>
-<script type="module" src="lab.js?v=bd8939c5dd12"></script>
+<script type="module" src="lab.js?v=763622db0019"></script>
 </body>
 </html>
