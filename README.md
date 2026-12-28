@@ -23,6 +23,8 @@ Press **O** or tick *Turntable* in *View* to circle the hull, even while paused.
 
 Tick *Compare with* to see two techniques side by side or across a swipeable *Curtain*. Use *Swap* to exchange sides at the same moment. The curtain stays put and the camera follows the new left-hand technique. Read or scrub the live *Damage over time* curves (tears, strain and spread) in the panel.
 
+Open **By bay** under *Damage over time* to follow the damage from bow to stern. Each bar counts intact, yielded, torn and swallowed plates. A single tear can open seams on several plates. Select a bay to inspect the first visible plate to tear, or the most strained plate if none has torn. Select a time to pause on that bay’s first tear. [Try the three hits in Broadside salvo](https://h0bb3.github.io/deform-lab/?scene=salvo&tech=live&with=bent&t=5).
+
 Pick a plate on either hull or use *Inspect peak* to follow the same plate in both techniques. The inspector shows B minus A. Strain and heat differences are in percentage points (pp). *Move* measures how far the plate centre has moved from its starting position. *A only* or *B only* means a seam has torn in just that simulation. Opening a pre-cut section does not count as a tear.
 
 - [RESEARCH.md](RESEARCH.md): what really happens, how films and games fake it, and sources

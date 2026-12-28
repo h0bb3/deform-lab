@@ -9,8 +9,8 @@ import {Effects,WellEffect} from './fx.js';
 import {scenarios,inward,place} from './scenarios.js';
 import {LiveRun,BakedRun,Story} from './runs.js';
 import {ChunkRun} from './chunks.js';
-import {buildDamageCsv} from './damage.js';
-import {pickPlate,inspectPlate,hiddenPlate,plateDelta,rankHotPlates,canRank,PlateOutline} from './inspect.js';
+import {buildDamageCsv,bayBreakdown} from './damage.js';
+import {pickPlate,inspectPlate,hiddenPlate,plateDelta,rankHotPlates,drawnPlates,canRank,PlateOutline} from './inspect.js';
 import {stepOrbit,turnDistance} from './orbit.js';
 import {clamp,mix,smooth} from './util.js';
 
@@ -732,9 +732,10 @@ function applyInspectVisual(v,clean=false){
   const p=clean?-1:activePlate();
   const show=p>=0&&v.seen>=-8&&!hiddenPlate(v,p,cutPlane());
   stage.u.uPick.value=show?p:-1;
-  if(show)v.outline.update(v,p,stage.camera.position,state.stress,inspected.peak||views.length>1?[v.rect[2],v.rect[3],stage.dpr]:null);
+  if(show)v.outline.update(v,p,stage.camera.position,state.stress,listedPlate()?[v.rect[2],v.rect[3],stage.dpr]:null);
   else v.outline.hide();
 }
+const listedPlate=()=>views.length>1||inspected?.peak||inspected?.byBay;
 function clearInspect(redraw=true){
   clearTimeout(inspectTimer);inspectTimer=0;
   if(!inspected)return;
@@ -747,8 +748,14 @@ function clearInspect(redraw=true){
 // Closed by the visitor: focus inside the card goes back to where the card came from.
 function closeInspector(){
   const inside=$('inspector').contains(document.activeElement),peak=inspected?.peak;
+  let back;
+  if(inside&&inspected?.byBay){
+    const row=$('bayStats').querySelector(`tr[data-bay="${inspected.s.bay[inspected.plate]}"]`);
+    back=row?.querySelector(`td[data-tech="${inspected.tech}"] .bayPick`);
+    if(!back?.offsetWidth)back=$('bayDetails').querySelector('summary');
+  }
   clearInspect(true);$('announced').textContent='Plate inspector closed';
-  if(inside)(small.matches?$('more'):peak?$('inspectPeak'):null)?.focus({preventScroll:true});
+  if(inside)(small.matches?$('more'):peak?$('inspectPeak'):back)?.focus({preventScroll:!back});
 }
 function setInspect(plate,tech=null){
   clearTimeout(inspectTimer);inspectTimer=0;
@@ -807,7 +814,7 @@ function updateInspect(force=false){
   const multi=views.length>1,viewIdx=views.indexOf(v),cut=cutPlane(),length=metres();
   const pair=views.map(view=>inspectPlate(view,inspected.plate,length,cut)),info=pair[viewIdx];
   const card=$('inspector'),upright=small.matches&&innerHeight>innerWidth;
-  const away=Boolean(inspected.away&&(multi||inspected.peak));
+  const away=Boolean(inspected.away&&listedPlate());
   card.classList.toggle('top',away&&upright);
   card.classList.toggle('left',away&&!upright);
   card.classList.toggle('compare',multi);
@@ -958,7 +965,7 @@ function commitInspect(picked,peak=null){
   if(picked.hit===null){clearInspect(true);return null;}
   const v=views.find(k=>k.tech===picked.tech&&k.s===picked.s)??(views[0]?.s===picked.s?views[0]:null);
   if(!v||picked.hit>=v.s.Q)return null;
-  inspected={plate:picked.hit,tech:v.tech,s:v.s,peak};inspectKey='';
+  inspected={plate:picked.hit,tech:v.tech,s:v.s,peak,byBay:picked.byBay};inspectKey='';
   updateInspect(true);
   wake();
   const info=inspectPlate(v,picked.hit,metres(),cutPlane());
@@ -1063,9 +1070,11 @@ function tearSource(){
 }
 function firstTear(){
   const v=tearSource(),e=v?.run.sim?.events.find(e=>e.type==='tear');
-  if(!e)return null;
+  return e?tearMoment(e.time):null;
+}
+function tearMoment(time){
   const def=scenarios[state.scene];
-  return clamp(Math.ceil((e.time+1e-6)*1000)/1000,def.pace[0][0],def.end);
+  return clamp(Math.ceil((time+1e-6)*1000)/1000,def.pace[0][0],def.end);
 }
 let tearKey='',scrubbing=false;
 function updateTear(){
@@ -1114,6 +1123,105 @@ function niceMax(v,minTop){
 const fmtStrain=s=>{const p=s*100;return p<.05?'0%':p<9.95?p.toFixed(1)+'%':Math.round(p)+'%';};
 const fmtAxisY=(v,m)=>m==='tears'?(v>=1000?(v/1000).toFixed(v%1000===0?0:1)+'k':String(Math.round(v))):m==='strain'?Math.round(v)+'%':(v>=10?v.toFixed(0):v.toFixed(1))+'×';
 const fmtAxisX=(t,sc)=>{const s=t*sc,a=Math.abs(s);return (s<-.05?'−':'')+(a>=10?Math.round(a):a<.05?'0':a.toFixed(1))+' s';};
+// Reuse cells on every frame so time jumps and keyboard inspection keep focus.
+let bayLayout='',bayCells=[];
+function buildBayTable(rows){
+  const table=$('bayStats'),head=table.tHead.rows[0],body=table.tBodies[0],pair=views.length>1;
+  table.classList.toggle('pair',pair);
+  head.replaceChildren(head.cells[0]);
+  views.forEach((v,j)=>{
+    const th=document.createElement('th');th.scope='col';
+    if(pair){
+      const letter=document.createElement('b');letter.textContent=j?'B':'A';
+      th.append(letter,' '+techniques[v.tech].short);
+    }else th.textContent=v.run.sim?'Torn / total · Peak bar strain · First tear':v.run.bent?'Plates · Peak bar strain':'Plates';
+    head.append(th);
+  });
+  const simulated=views.some(v=>v.run.sim);
+  table.tHead.rows[1].hidden=!simulated;
+  table.tHead.rows[1].cells[0].colSpan=views.length+1;
+  $('bayHint').textContent=simulated?(pair?'Torn / total and peak bar strain. ':'')+'Select a bay to inspect a plate or a time to jump to its first tear.':
+    'Select a bay to inspect a plate. Pre-cut sections do not yield or tear.';
+  body.replaceChildren();
+  let prev;
+  bayCells=rows.map(row=>{
+    if(views[0].s.hulls.length>1&&prev!==row.body){
+      const group=document.createElement('th');group.colSpan=views.length+1;
+      group.textContent=prev=row.body;group.className='bayBody';body.insertRow().append(group);
+    }
+    const tr=body.insertRow(),th=document.createElement('th');
+    tr.dataset.bay=row.bay;th.scope='row';th.textContent=row.number;tr.append(th);
+    if(views[0].s.hulls.length>1)th.dataset.body=row.body==='Station'?'Stn':'Ship';
+    return views.map((v,j)=>{
+      const td=tr.insertCell();td.dataset.tech=v.tech;
+      td.append($('bayCell').content.cloneNode(true));
+      const pick=td.querySelector('.bayPick'),time=td.querySelector('.bayTime');
+      time.hidden=!v.run.sim;td.firstElementChild.classList.toggle('pre',!v.run.sim);
+      const label=(pair?(j?'B ':'A ')+techniques[v.tech].short+', ':'')+row.body+' bay '+row.number;
+      return {label,pick,time,peak:td.querySelector('.bayPeak'),rate:td.querySelector('.bayRate'),
+        bars:td.querySelectorAll('i'),counts:td.querySelectorAll('.bayCounts span')};
+    });
+  });
+}
+function updateBays(){
+  if(!$('bayDetails').open||!$('damageDetails').open||document.body.classList.contains('plain')||
+    small.matches&&!document.body.classList.contains('open')||!views.length)return;
+  const scale=metres()/1200,cut=cutPlane(),busy=baking()||goal!==null;
+  const layout=state.scene+'|'+tier+'|'+views.map(v=>v.tech).join();
+  views.forEach((v,j)=>{
+    const {run}=v,rows=bayBreakdown(run,run.t,scale),drawn=drawnPlates(v,cut);
+    if(layout!==bayLayout){buildBayTable(rows);bayLayout=layout;}
+    rows.forEach((r,i)=>{
+      const c=bayCells[i][j],{pick,time}=c;
+      let plate=r.plate;
+      if(plate!==null&&!drawn(plate))plate=rankHotPlates(v,{cut,bay:r.bay,mode:'tears',limit:1})[0]?.plate??null;
+      const peak=fmtStrain(r.peak),counts=[r.intact,r.yielded,r.torn,r.swallowed];
+      const at=r.firstTear===null?null:tearMoment(r.firstTear/scale);
+      const current=at!==null&&!state.playing&&Math.abs((goal??state.t)-at)<1e-6;
+      const key=[...counts,peak,plate,r.firstTear,current,busy].join();
+      if(key===c.key)return;
+      c.key=key;
+      c.rate.textContent=run.sim?r.torn+'/'+r.total:r.total+' plates';
+      c.peak.textContent=canRank(v)?peak:'';
+      if(run.sim){
+        counts.forEach((n,k)=>{
+          c.bars[k].style.flexGrow=n;c.counts[k].textContent=n;
+          c.counts[k].classList.toggle('zero',!n);
+        });
+      }else{
+        c.bars[0].style.flexGrow=r.total-r.swallowed;c.bars[3].style.flexGrow=r.swallowed;
+        c.counts[0].textContent=r.swallowed?r.total-r.swallowed+' left':'Pre-cut';
+        c.counts[3].textContent=r.swallowed?r.swallowed+' lost':'';
+      }
+      const action=plate===null?'No visible plate':'Inspect plate #'+(plate+1);
+      const values=(run.sim?r.intact+' intact, '+r.yielded+' yielded, '+r.torn+' torn':r.total+' pre-cut plates')+', '+r.swallowed+' swallowed';
+      pick.dataset.plate=plate??'';
+      pick.title=action+' · '+c.label+' · '+values+(canRank(v)?' · '+peak+' peak bar strain':'');
+      pick.setAttribute('aria-label',pick.title);
+      pick.setAttribute('aria-disabled',String(busy||plate===null));
+      if(!run.sim)return;
+      const seconds=r.firstTear?.toFixed(3);
+      time.textContent=seconds?seconds+'s':'–';
+      time.title=c.label+(seconds?' · Jump to first tear at '+seconds+' s':' · No tears yet');
+      time.setAttribute('aria-label',time.title);time.dataset.at=at??'';
+      time.setAttribute('aria-disabled',String(busy||at===null));
+      time.tabIndex=at===null?-1:0;
+      if(current)time.setAttribute('aria-current','time');else time.removeAttribute('aria-current');
+    });
+  });
+}
+function chooseBay(e){
+  const btn=e.target.closest('button');
+  if(!btn||btn.getAttribute('aria-disabled')==='true'||goal!==null||baking())return;
+  if(btn.classList.contains('bayTime')){
+    closePanel(true);jumpToTear(+btn.dataset.at,3);return;
+  }
+  const v=views.find(view=>view.tech===btn.closest('td').dataset.tech),hit=+btn.dataset.plate;
+  closePanel();
+  commitInspect({hit,tech:v.tech,s:v.s,byBay:true});
+  uncover(v,hit);
+  if(small.matches)$('closeInspect').focus({preventScroll:true});
+}
 function updateDamage(t,force=false){
   if(!views.length)return;
   const nextM=autoDamageMetric();
@@ -1122,6 +1230,7 @@ function updateDamage(t,force=false){
     document.querySelectorAll('#damageMetric button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.metric===damageMetric)));
   }
   if(!$('damageDetails')?.open||(small.matches&&!document.body.classList.contains('open')))return;
+  updateBays();
   const def=scenarios[state.scene],start=def.pace[0][0],end=def.end,span=end-start||1,lenScale=metres()/1200;
   const ft=firstTear();
   const pack=views.map(v=>{
@@ -1251,8 +1360,11 @@ function stepTime(delta,fine=false,immediate=true){
 }
 function jumpFirstTear(){
   const at=firstTear();if(at===null)return;
+  jumpToTear(at,1);
+}
+function jumpToTear(at,digits){
   const def=scenarios[state.scene];
-  clockDigits=1;state.playing=false;kept=false;goal=at;
+  clockDigits=digits;state.playing=false;kept=false;goal=at;
   for(const v of views)v.joins=false;
   $('time').value=Math.round((at-def.pace[0][0])/(def.end-def.pace[0][0])*1000);
   $('note').hidden=true;
@@ -1320,7 +1432,7 @@ function draw(dt){
     if(Math.abs(exposureTarget-exposure)<1e-3)exposure=exposureTarget;
   }
   stepCamera(dt,false);
-  const rings=inspected&&(views.length>1||inspected.peak)&&(!inspected.placed||landed)&&activePlate()>=0?[]:null;
+  const rings=inspected&&listedPlate()&&(!inspected.placed||landed)&&activePlate()>=0?[]:null;
   for(const v of views){
     stage.u.uTime.value=v.run.t;aim(t,v);applyInspectVisual(v);
     const a=performance.now(),[,,sw,sh]=v.scissor??v.rect;
@@ -1447,6 +1559,14 @@ function wire(){
     if($('damageDetails').open)updateDamage(goal??state.t,true);
     if(small.matches&&document.body.classList.contains('open'))layout();
   });
+  $('bayDetails').addEventListener('toggle',()=>{
+    const box=$('bayDetails');
+    if(!box.open)return;
+    updateBays();
+    if(box.getBoundingClientRect().bottom>$('panel').getBoundingClientRect().bottom)
+      box.scrollIntoView({block:'start'});
+  });
+  $('bayStats').onclick=chooseBay;
   {
     const chart=$('damageChart');let dragId=null,dragging=false,downAt=[0,0];
     const scrubChart=(clientX,immediate=false)=>{
@@ -1611,7 +1731,7 @@ function wire(){
     const editing=e.target.matches('input,select,textarea')||e.target.isContentEditable;
     if(k==='o'&&!e.repeat&&(!editing||e.target.matches('input[type=checkbox]')))setOrbit(!state.orbitAuto);
     if(editing)return;
-    if(e.key===' '){if(e.target.matches('button'))return;e.preventDefault();toggle();}
+    if(e.key===' '){if(e.target.matches('button,summary'))return;e.preventDefault();toggle();}
     if(k==='r')restart();
     if(k==='t')jumpFirstTear();
     if(k==='h'){document.body.classList.toggle('plain');layout();}

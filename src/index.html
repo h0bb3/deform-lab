@@ -68,6 +68,27 @@
         <text id="dmgX2" class="axis x" x="250" y="92" text-anchor="end">15 s</text>
       </svg>
       <div class="actions"><button id="inspectPeak" type="button">Inspect peak</button><button id="exportCsv" type="button" aria-label="Export CSV">Export CSV</button></div>
+      <details id="bayDetails">
+        <summary>By bay <span>Bow to stern</span></summary>
+        <p id="bayHint">Select a bay to inspect a plate or a time to jump to the first tear.</p>
+        <table id="bayStats" aria-label="Plates by bay, bow to stern" aria-describedby="bayHint">
+          <thead>
+            <tr><th scope="col">Bay</th></tr>
+            <tr><td colspan="2"><div id="bayKey" class="bayCounts"><span>Intact</span><span>Yielded</span><span>Torn</span><span>Swallowed</span></div></td></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <template id="bayCell">
+          <div class="bayCell">
+            <button type="button" class="bayPick">
+              <span class="bayMetrics"><span class="bayRate"></span><span class="bayPeak"></span></span>
+              <span class="bayBar"><i></i><i></i><i></i><i></i></span>
+              <span class="bayCounts"><span></span><span></span><span></span><span></span></span>
+            </button>
+            <button type="button" class="bayTime"></button>
+          </div>
+        </template>
+      </details>
     </details>
   </section>
   <section>

@@ -3,74 +3,14 @@ import {KIND} from './structure.js';
 import {turn} from './scenarios.js';
 import {clamp} from './util.js';
 import {cuts} from './shaders.js';
+import {dist3,nodeAtTime,firstParting,seamParting,plateStrain} from './plate.js';
 
-const pairs=[[0,1],[1,2],[2,3],[3,0],[0,2],[1,3]];
+export {splitTime,splitBefore,nodeAtTime} from './plate.js';
 export const kindNames=['Outer hull','Deck','Keel web','Bulkhead','End cap'];
 
 const _ray=new Raycaster(),_ndc=new Vector2(),_hit=new Vector3(),_bary=new Vector3();
 const _v0=new Vector3(),_v1=new Vector3(),_v2=new Vector3(),_v3=new Vector3();
 const _core=new Sphere();
-
-function dist3(x,a,b){
-  const dx=x[a*3]-x[b*3],dy=x[a*3+1]-x[b*3+1],dz=x[a*3+2]-x[b*3+2];
-  return Math.sqrt(dx*dx+dy*dy+dz*dz);
-}
-
-// Sim.split appends nodes monotonically, so the first tear event with
-// ev.other >= nodeId is the exact tick when nodeId was created.
-function splitIndex(events,nodeId){
-  let lo=0,hi=events.length;
-  while(lo<hi){
-    const m=(lo+hi)>>1;
-    if(events[m].other<nodeId)lo=m+1;else hi=m;
-  }
-  return lo;
-}
-export function splitTime(events,nodeId){
-  return events?.[splitIndex(events,nodeId)]?.time??Infinity;
-}
-export function splitBefore(events,nodeId,t){
-  return splitTime(events,nodeId)<=t+1e-6;
-}
-
-// Walk a split node back through sim.parent to the ancestor that existed at time t.
-export function nodeAtTime(sim,node,t){
-  const baseN=sim.s.N,ev=sim.events,parent=sim.parent;
-  let cur=node;
-  while(cur>=baseN&&splitTime(ev,cur)>t+1e-6){
-    const p=parent[cur];
-    if(p<0)break;
-    cur=p;
-  }
-  return cur;
-}
-
-// Index of the tear event that first parted two nodes, or Infinity. Children
-// always have higher ids than their parent, so climbing from the higher id
-// meets at the common ancestor, and the oldest node passed made the split.
-function partedAt(sim,u,v){
-  let first=Infinity;
-  while(u!==v){
-    if(u<v)[u,v]=[v,u];
-    if(u<sim.s.N)return Infinity;
-    first=Math.min(first,splitIndex(sim.events,u));
-    u=sim.parent[u];
-  }
-  return first;
-}
-
-// A tear can part several plates, including neighbours of the event's quad.
-// The tape can already contain the next split, so check the displayed time.
-function firstParting({s,run},plate){
-  const {q,sim}=run,o=plate*4;
-  let at=Infinity;
-  for(let e=0;e<4;e++){
-    const m=o+e,k=s.next[m];
-    if(k<0)continue;
-    at=Math.min(at,partedAt(sim,q[m],q[k*4+s.nextA[m]]),partedAt(sim,q[o+((e+1)&3)],q[k*4+s.nextB[m]]));
-  }
-  return sim.events[at]?.time<=run.t+1e-6?at:null;
-}
 
 // A partly cut plate still carries load and has a pickable contour. The shaders
 // clip its remaining edges. Only remove the marker when the whole plate is gone.
@@ -147,68 +87,31 @@ export function pickPlate(view,camera,ndcX,ndcY,cut=[0,0,0,0],near=6,shellOnly=f
   return best;
 }
 
-// Per-bar strain and immutable initial tear limit (tear0). In tension, strain and
-// limit come from the same governing bar (highest stretch / tearLimit ratio) so an
-// untorn diagonal never reads above an edge limit. `load` is that ratio, unclamped.
-function plateStrain(view,plate){
-  const {s,run}=view,{x,q}=run,sim=run.sim??null,o=plate*4;
-  const tearArr=sim?(sim.tear0??sim.tear):null;
-  let strain=0,absStrain=0,stretch=0,compress=0,tearLimit=null,yieldLimit=null,load=0;
-  let minEdgeLimit=null,govTensStrain=0,govTensLimit=null;
-  const activeStrain=(run.t??0)>0&&Boolean(sim||run.bent);
-  for(let j=0;j<6;j++){
-    const b=plate*6+j,ia=pairs[j][0],ib=pairs[j][1];
-    const l0=sim?sim.L0[b]:dist3(s.rest,s.quads[o+ia],s.quads[o+ib]);
-    if(l0<1e-6)continue;
-    let tl=null;
-    if(sim){
-      const yl=sim.y0[b];
-      if(yieldLimit===null||yl<yieldLimit)yieldLimit=yl;
-      tl=Math.max(1e-6,tearArr[b]-1);
-      if(j<4&&(minEdgeLimit===null||tl<minEdgeLimit))minEdgeLimit=tl;
-    }
-    if(!activeStrain)continue;
-    const l=dist3(x,q[o+ia],q[o+ib]),e=l/l0-1,ae=Math.abs(e);
-    if(ae>absStrain){absStrain=ae;strain=e;}
-    if(e>stretch)stretch=e;
-    if(-e>compress)compress=-e;
-    if(sim&&e>0){
-      const r=e/tl;
-      if(r>load){load=r;govTensStrain=e;govTensLimit=tl;}
-    }
-  }
-  if(sim){
-    if(govTensLimit!==null&&load>=.25){
-      strain=govTensStrain;tearLimit=govTensLimit;
-    }else if(compress>stretch){
-      strain=-compress;tearLimit=minEdgeLimit??.2;
-    }else{
-      strain=stretch;tearLimit=minEdgeLimit??.2;
-    }
-  }
-  return {strain,absStrain,stretch,compress,tearLimit,yieldLimit,load};
-}
-
 export const canRank=view=>Boolean(view?.run.sim||view?.run.bent);
 
-// The hardest strained plates at the view's displayed moment, worst first. With
-// mode 'tears' the plates that broke first, once something has. Only steel that is
-// drawn counts: not what Cutaway or the well took, nor the inside of closed bays.
-export function rankHotPlates(view,{cut=[0,0,0,0],mode='strain',limit=5}={}){
-  const {s,run}=view,sim=run.sim??null,t=run.t??0;
-  if(!canRank(view)||t<=0)return [];
+// A listed plate needs a visible centre for the ring.
+export function drawnPlates(view,cut){
+  const {s,run}=view;
   const cutOn=cut[0]*cut[0]+cut[1]*cut[1]+cut[2]*cut[2]>.5,see=openBays(view,cutOn);
-  const radius=run.well?.cut(t)??0;
-  const drawn=i=>{
+  const radius=run.well?.cut(run.t)??0;
+  return i=>{
     const kind=s.kind[i];
     if(kind!==KIND.shell&&kind!==KIND.cap&&!see[s.bay[i]])return false;
-    let X=0,Y=0,Z=0;
-    for(let k=0;k<4;k++){const j=s.quads[i*4+k]*3;X+=s.rest[j]/4;Y+=s.rest[j+1]/4;Z+=s.rest[j+2]/4;}
+    const X=s.centre[i*3],Y=s.centre[i*3+1],Z=s.centre[i*3+2];
     return !(cutOn&&X*cut[0]+Y*cut[1]+Z*cut[2]>cut[3]||radius>0&&run.well.contains(X,Y,Z,radius));
   };
+}
+
+// The hardest strained plates at the view's displayed moment, worst first. With
+// mode 'tears' the plates that broke first, once something has. For a clipped
+// bay winner, allow even an intact plate in the same bay as a fallback.
+export function rankHotPlates(view,{cut=[0,0,0,0],mode='strain',limit=5,bay=null}={}){
+  const {s,run}=view,sim=run.sim??null,t=run.t??0;
+  if(bay===null&&(!canRank(view)||t<=0))return [];
+  const drawn=drawnPlates(view,cut);
   const top=score=>{
     const list=[];
-    for(let i=0;i<s.Q;i++)if(drawn(i)){const c=score(i);if(c)list.push({plate:i,...c});}
+    for(let i=0;i<s.Q;i++)if((bay===null||s.bay[i]===bay)&&drawn(i)){const c=score(i);if(c)list.push({plate:i,...c});}
     return list.sort((a,b)=>b.score-a.score||a.plate-b.plate).slice(0,limit);
   };
   if(mode==='tears'&&sim){
@@ -223,6 +126,7 @@ export function rankHotPlates(view,{cut=[0,0,0,0],mode='strain',limit=5}={}){
   }
   return top(i=>{
     const {load,absStrain}=plateStrain(view,i);
+    if(bay!==null)return {score:absStrain,mode:'strain'};
     // Below what the card shows as 0.0% there is nothing to point at.
     return absStrain<5e-4?null:{score:sim?load:absStrain,mode:'strain'};
   });
@@ -273,7 +177,7 @@ export function inspectPlate(view,plate,metresLen=1200,cut=null){
   );
 
   // Torn / detached seam state at displayed time t using exact ancestor walk for Sim.
-  let joinedSeams=0,tornSeams=0,openSeams=0;
+  let joinedSeams=0,tornSeams=0,openSeams=0,first=Infinity;
   const endSplit=(u,v)=>{
     if(u===v||t<=0)return false;
     if(!hasSim)return dist3(x,u,v)>.05;
@@ -285,7 +189,13 @@ export function inspectPlate(view,plate,metresLen=1200,cut=null){
     joinedSeams++;
     const a=q[m],b=q[k*4+s.nextA[m]],c=q[o+((e+1)&3)],d=q[k*4+s.nextB[m]];
     const sA=endSplit(a,b),sB=endSplit(c,d);
-    if(sA||sB)tornSeams++;
+    if(!sA&&!sB)continue;
+    if(hasSim){
+      const at=seamParting(view,plate,e);
+      if(at===Infinity)continue;
+      first=Math.min(first,at);
+    }
+    tornSeams++;
     if(sA&&sB)openSeams++;
   }
 
@@ -309,8 +219,7 @@ export function inspectPlate(view,plate,metresLen=1200,cut=null){
     note='Rigid pre-cut blocks — switch to Live plates or Baked for strain and fracture.';
   }
 
-  const first=hasSim&&tornSeams?firstParting(view,plate):null;
-  const tearTime=first===null?null:sim.events[first].time*scale;
+  const tearTime=first===Infinity?null:sim.events[first].time*scale;
   const hidden=hiddenPlate(view,plate,cut),consumed=hidden==='Swallowed';
   if(consumed){
     status='Consumed';statusKey='detached';note='The whole plate has fallen into the well. Rewind to inspect it.';

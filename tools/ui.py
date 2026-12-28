@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect|compare-plate|peak|peak-phone|peak-side|well|salvo ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect|compare-plate|peak|peak-phone|peak-side|well|salvo|bay|bay-phone|bay-side ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect','compare-plate','peak','peak-phone','peak-side','well','salvo']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect','compare-plate','peak','peak-phone','peak-side','well','salvo','bay','bay-phone','bay-side']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -2396,6 +2396,104 @@ def compare_plate(b):
         check(f'plate {w} no browser errors {errors}',not errors)
         ctx.close()
 
+def bay(b,*sizes):
+    """Bow-to-stern log, from a paused comparison into the inspector and back to the first tear."""
+    os.makedirs('shots',exist_ok=True)
+    for w,h in sizes:
+        mobile=w<1000;well=w==390;errors=[]
+        ctx=b.new_context(viewport={'width':w,'height':h},device_scale_factor=2 if mobile else 1,has_touch=mobile,is_mobile=mobile)
+        p=ctx.new_page()
+        p.on('pageerror',lambda e:errors.append(str(e)))
+        p.on('console',lambda c:errors.append(c.text[:300]) if c.type=='error' else None)
+        def press(sel):
+            p.locator(sel).first.evaluate("el=>el.scrollIntoView({block:'center'})")
+            (p.tap if mobile else p.click)(sel)
+        def drawer():
+            if mobile and not p.evaluate("document.body.classList.contains('open')"):
+                p.tap('#more');p.wait_for_timeout(350)
+        def still():
+            p.wait_for_function("lab.goal===null&&fps.textContent==='–'",timeout=90000)
+            p.wait_for_timeout(300)
+        scene='well' if well else 'salvo'
+        peer='' if well else '&with='+('bent' if mobile else 'baked')
+        try:
+            p.goto(url+'?scene='+scene+'&detail=low&t='+('2.6' if well else '5')+peer)
+            p.wait_for_function('window.lab');settle(p);drawer();still()
+            check(f'By bay {w} closed by default, no rows built',p.evaluate('!bayDetails.open&&!bayStats.tBodies[0].rows.length'))
+            p.evaluate("""()=>{window.draws=window.changes=0;const render=lab.stage.render.bind(lab.stage);
+              lab.stage.render=(...args)=>{draws++;return render(...args)};
+              new MutationObserver(()=>changes++).observe(bayStats,{attributes:true,childList:true,subtree:true})}""")
+            press('#bayDetails summary');p.wait_for_selector('#bayStats .bayPick')
+            check(f'By bay {w} bow first, numbers, counts and targets fit',p.evaluate("""()=>{
+              const rows=[...bayStats.tBodies[0].rows],buttons=[...bayStats.querySelectorAll('button')].filter(b=>b.offsetWidth);
+              const sum=[...bayStats.querySelectorAll('[data-tech="live"] .bayCounts span')].reduce((n,e)=>n+Number(e.textContent),0);
+              return rows.length===lab.views[0].s.bays&&rows.every((r,i)=>+r.cells[0].textContent===rows.length-i)
+                &&sum===lab.views[0].s.Q&&panel.scrollWidth===panel.clientWidth&&buttons.every(b=>b.offsetHeight>=36&&b.scrollWidth<=b.clientWidth+1);
+            }"""))
+            if well:
+                check('By bay well distinguishes lost plates',p.evaluate("""()=>{
+                  const r=lab.views[0].run,n=[...r.well.outer].filter(d=>d<r.well.cut(r.t)).length;
+                  return n>0&&n===[...bayStats.querySelectorAll('tbody .bayCounts span:last-child')].reduce((n,e)=>n+Number(e.textContent),0)
+                }"""))
+            if not mobile:
+                check('By bay Live/Baked agree for each bay',p.evaluate("""[...bayStats.tBodies[0].rows].every(r=>r.cells[1].innerText===r.cells[2].innerText)"""))
+            p.screenshot(path=f'shots/bay-{w}.png')
+            press('#bayDetails summary');p.wait_for_timeout(180)
+            if mobile:press('#bayDetails summary')
+            else:p.focus('#bayDetails summary');p.keyboard.press('Space')
+            p.wait_for_timeout(250)
+            check(f'By bay {w} toggles with zero paused renders',p.evaluate('bayDetails.open&&draws===0&&!lab.state.playing'))
+            if not well:
+                before=p.evaluate("[...bayStats.tBodies[0].rows].map(r=>r.cells[1].innerText)")
+                press('#swapCompare');still()
+                check(f'By bay {w} Swap follows technique',p.evaluate("""before=>bayStats.tHead.rows[0].cells[2].textContent==='B Live'
+                  &&[...bayStats.tBodies[0].rows].every((r,i)=>r.cells[2].dataset.tech==='live'&&r.cells[2].innerText===before[i])""",before))
+                p.evaluate("lab.compareMode('curtain');lab.cut(100)");still()
+                if mobile:check('By bay Bent has peak strain, pre-cut labels and no first tear',p.evaluate("""[...bayStats.querySelectorAll('[data-tech=bent]')].every(c=>c.querySelector('.bayTime').hidden&&c.querySelector('.bayPeak').textContent.endsWith('%')&&c.querySelector('.bayCounts').textContent==='Pre-cut')"""))
+            if well:p.evaluate("lab.cutaway(true,'side',50)");still()
+            select='#bayStats [data-tech=live] .bayTime[data-at]:not([data-at=""])'
+            cell=p.locator(select).first.locator('..')
+            plate=int(cell.locator('.bayPick').get_attribute('data-plate'))
+            cell.locator('.bayPick').evaluate("b=>b.scrollIntoView({block:'center'})")
+            (cell.locator('.bayPick').tap if mobile else cell.locator('.bayPick').click)()
+            still()
+            check(f'By bay {w} inspects visible Live plate with ring',p.evaluate("""id=>lab.inspect()?.index===id&&lab.inspect().tech==='live'&&!lab.inspect().hidden
+              &&!inspector.hidden&&insNext.hidden&&!document.body.classList.contains('open')
+              &&lab.views.find(v=>v.tech==='live').outline.ring.visible&&(!lab.state.compare||lab.state.cut<100)""",plate))
+            p.screenshot(path=f'shots/bay-pick-{w}.png')
+            if not mobile:
+                press('#swapCompare');still()
+                p.focus('#closeInspect');p.keyboard.press('Enter');still()
+                check('By bay close returns focus to the same technique after Swap',p.evaluate("""id=>document.activeElement.closest('td')?.dataset.tech==='live'&&+document.activeElement.dataset.plate===id""",plate))
+            else:p.keyboard.press('Escape');drawer();still()
+            if not mobile:
+                p.evaluate("lab.cutaway(true,'slice',96)");still()
+                check('By bay wholly clipped bow has no selectable plate',p.evaluate("""bayStats.querySelector('.bayPick').getAttribute('aria-disabled')==='true'"""))
+                p.evaluate("lab.cutaway(false)");slide(p,'size',75);still()
+            btn=p.locator(select).first
+            at=float(btn.get_attribute('data-at'));shown=float(btn.text_content()[:-1])
+            bay_id=btn.evaluate("e=>e.closest('tr').dataset.bay")
+            press(select);still()
+            check(f'By bay {w} pauses both runs at the chosen tear, updates URL and settles',p.evaluate("""at=>!lab.state.playing&&lab.views.every(v=>v.run.t===at)
+              &&Number(new URL(location.href).searchParams.get('t'))===at&&!document.body.classList.contains('open')""",at)
+              and abs(shown-at*(2680/1200 if not mobile else 1))<.003)
+            if mobile:
+                p.evaluate('changes=0;lab.step(-.1)');still()
+                check(f'By bay {w} closed mobile sheet skips DOM writes',p.evaluate('changes===0'))
+                drawer();still()
+                check(f'By bay {w} rewound sheet refreshes on open',p.evaluate("""b=>!bayStats.querySelector('tr[data-bay="'+b+'"] td[data-tech=live] .bayTime').dataset.at""",bay_id))
+            else:
+                p.keyboard.press('h');still()
+                check('By bay hidden by H',not p.locator('#bayDetails').is_visible())
+                p.keyboard.press('h');still()
+                with p.expect_download() as save:p.click('#savePng')
+                check('By bay keeps PNG export working',save.value.suggested_filename.endswith('.png'))
+                press('#bayDetails summary');p.wait_for_timeout(100);p.evaluate("changes=0;lab.step(-.1)");still()
+                check('By bay skips DOM writes while collapsed',p.evaluate('changes===0'))
+            p.evaluate('draws=0');p.wait_for_timeout(400)
+            check(f'By bay {w} zero idle rendering and no errors {errors}',p.evaluate('draws===0') and not errors)
+        finally:ctx.close()
+
 def peak(b,*sizes):
     """Inspect peak finds the worst or first torn plate, and Next steps through the list."""
     os.makedirs('shots',exist_ok=True)
@@ -2736,5 +2834,8 @@ with sync_playwright() as pw:
     if 'peak-side' in parts:peak(b,(844,390))
     if 'well' in parts:well(b)
     if 'salvo' in parts:salvo(b)
+    if 'bay' in parts:bay(b,(1440,900))
+    if 'bay-phone' in parts:bay(b,(390,844))
+    if 'bay-side' in parts:bay(b,(844,390))
     b.close()
 print(failed,'failed');sys.exit(1 if failed else 0)

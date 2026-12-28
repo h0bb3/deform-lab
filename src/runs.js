@@ -1,7 +1,10 @@
 import {Sim,step} from './sim.js';
 import {place} from './scenarios.js';
 import {random,smooth} from './util.js';
-import {spreadRef,measureDamage,sampleSeries} from './damage.js';
+import {spreadRef,measureDamage,sampleSeries,sampleBayPeaks} from './damage.js';
+
+// 2.05 / step is just below 492. Use the same tolerance as tearsAt.
+const tickAt=t=>Math.floor((t+1e-9)/step),bayEvery=2;
 
 // The solver, with a tape running beside it so time can go backwards.
 export class LiveRun{
@@ -14,6 +17,7 @@ export class LiveRun{
     this.p=this.gas?Float32Array.from(this.gas.p):null;
     this.damageRef=spreadRef(s,sim.x);this.history=[];this._headTick=-1;this._headSample=null;
     this.tape=[];this.ticks=0;this.x=new Float64Array(sim.cap*3);this.q=sim.q;this.N=sim.N;this.origin=sim.origin;this.heat=new Float32Array(sim.cap);
+    this.bayPeaks=[null];
     this.note();
   }
   note(){
@@ -43,11 +47,19 @@ export class LiveRun{
     if(t>=head-1e-6)return {...this.headDamage(),t,tears};
     return sampleSeries(this.damageSeries(),t,tears);
   }
+  bayPeaksAt(t){return this.bayPeaks[Math.floor(Math.min(this.ticks,tickAt(t))/bayEvery)];}
   run(n){
     const {sim}=this;
     while(n>0){
       const k=Math.min(n,this.every-this.ticks%this.every);
-      sim.advance(k);this.ticks+=k;n-=k;
+      // Subdivide only for telemetry. Heat still cools in the original blocks.
+      const end=this.ticks+k;
+      while(this.ticks<end){
+        const n=Math.min(end-this.ticks,bayEvery-this.ticks%bayEvery);
+        sim.advance(n);this.ticks+=n;
+        if(this.ticks%bayEvery===0)this.bayPeaks.push(sampleBayPeaks(sim,this.ticks*step,bayEvery*step));
+      }
+      n-=k;
       const cool=Math.exp(-k*step/2.6);
       for(let i=0;i<sim.N;i++)sim.heat[i]*=cool;
       if(this.ticks%this.every===0)this.note();
@@ -55,7 +67,7 @@ export class LiveRun{
   }
   to(t,limit=Infinity){
     this.t=t;const T0=performance.now(),{sim}=this,want=Math.min(this.end,Math.max(0,t));
-    let need=Math.floor(want/step)-this.ticks;
+    let need=tickAt(want)-this.ticks;
     this.late=false;
     if(need>limit){need=limit;this.late=true;}
     if(need>0)this.run(need);
@@ -63,7 +75,7 @@ export class LiveRun{
     const now=Math.max(0,Math.min(want,this.t)),head=this.ticks*step;
     this.replayed=now<head-1e-6;
     if(!this.replayed){
-      const rest=Math.min(step,now-head),n=sim.N*3;
+      const rest=Math.max(0,Math.min(step,now-head)),n=sim.N*3;
       for(let i=0;i<n;i++)this.x[i]=sim.x[i]+sim.v[i]*rest;
       this.q=sim.q;this.N=sim.N;this.heat.set(sim.heat.subarray(0,sim.N));if(this.p)this.p.set(this.gas.p);this.tears=sim.tears;
     }else this.play(now);

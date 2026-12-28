@@ -1,6 +1,71 @@
 // Lightweight damage telemetry shared across all four techniques.
 // Pure read-only queries over node positions and plate connectivity so the
 // simulation stays bit-for-bit identical.
+import {firstParting,plateStrain} from './plate.js';
+
+// Live extrapolates between ticks and the two tapes interpolate different
+// keyframes. Keep the winning plate and absolute strain per bay at 120 Hz.
+// A plate the well can take between samples competes separately.
+export function sampleBayPeaks(sim,t,span){
+  const {s,well,x,q}=sim,view={s,run:{x,q,sim,t}};
+  const radius=well?.cut(t),next=well?.cut(t+span);
+  const pairs=new Array(s.bays*2).fill(-1);
+  for(let i=0;i<s.Q;i++){
+    if(well&&well.outer[i]<radius)continue;
+    const strain=plateStrain(view,i,true),j=s.bay[i]*2;
+    if(well&&well.outer[i]<next)pairs.push(i,strain);
+    else if(strain>pairs[j+1]){pairs[j]=i;pairs[j+1]=strain;}
+  }
+  return pairs;
+}
+
+// Count material, including the inside of closed bays. Cutaway only affects
+// selection. Bay numbers start at the stern and restart on the station.
+export function bayBreakdown(run,t=run.t,lengthScale=1){
+  const {s,sim,well}=run,radius=well?.cut(t)??0;
+  const view={s,run:sim?{sim,q:sim.q,t,well}:run};
+  const rows=[],byBay=[];
+  for(const h of s.hulls??[s]){
+    for(let n=h.bays;n>0;n--){
+      const bay=(h.firstBay??0)+n-1;
+      const row={bay,number:n,body:h.design==='spine'?'Station':'Ship',
+        total:0,intact:0,yielded:0,torn:0,swallowed:0,peak:0,peakPlate:null,
+        firstTear:null,firstPlate:null,plate:null};
+      byBay[bay]=row;rows.push(row);
+    }
+  }
+  const winner=(i,strain)=>{
+    const row=byBay[s.bay[i]];
+    if(row.peakPlate===null||strain>row.peak||strain===row.peak&&i<row.peakPlate){
+      row.peak=strain;row.peakPlate=i;
+    }
+  };
+  const peaks=sim&&run.bayPeaksAt(t);
+  if(peaks)for(let j=0;j<peaks.length;j+=2){
+    const i=peaks[j];
+    if(i>=0&&(!radius||well.outer[i]>=radius))winner(i,peaks[j+1]);
+  }
+  const first=new Array(s.bays).fill(Infinity),present=first.slice();
+  for(let i=0;i<s.Q;i++){
+    const b=s.bay[i],row=byBay[b],gone=radius&&well.outer[i]<radius;
+    row.total++;
+    const at=sim&&t>0?firstParting(view,i):null;
+    if(at!==null){
+      const event=sim.events[at],order=at*2+(event.quad===i?0:1);
+      if(order<first[b]){
+        first[b]=order;row.firstTear=event.time*lengthScale;row.firstPlate=i;
+      }
+      if(!gone&&order<present[b]){present[b]=order;row.plate=i;}
+    }
+    if(gone){row.swallowed++;continue;}
+    if(at!==null)row.torn++;
+    else if(sim&&t>0&&sim.yieldAt[i]>=0&&sim.yieldAt[i]<=t+1e-6)row.yielded++;
+    else row.intact++;
+    if(!peaks)winner(i,run.bent?plateStrain(view,i,true):0);
+  }
+  for(const row of rows)row.plate??=row.peakPlate;
+  return rows;
+}
 
 const lenCache=new WeakMap();
 
