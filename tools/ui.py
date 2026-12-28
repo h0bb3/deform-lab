@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect|well|salvo ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect|peak|peak-phone|peak-side|well|salvo ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect','well','salvo']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect','peak','peak-phone','peak-side','well','salvo']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -2258,6 +2258,88 @@ def inspect(b):
     check('phone tap × closes inspector',pp.evaluate('inspector.hidden&&lab.inspect()===null'))
     check(f'zero page/console errors during inspect suite ({errs})',len(errs)==0)
     pctx.close()
+def peak(b,*sizes):
+    """Inspect peak finds the worst or first torn plate, and Next steps through the list."""
+    os.makedirs('shots',exist_ok=True)
+    hook="()=>{window._n=0;const R=lab.stage.render.bind(lab.stage);lab.stage.render=(...a)=>{window._n++;return R(...a);}}"
+    look="()=>({hid:inspector.hidden,i:lab.inspect(),next:insNext.hidden?null:insNext.textContent,ring:lab.views.map(v=>v.outline.visible&&v.outline.ring.visible),t:lab.state.t,n:window._n})"
+    for w,h in sizes:
+        m=w!=1440;errs=[]
+        ctx=b.new_context(viewport={'width':w,'height':h},device_scale_factor=2 if m else 1,has_touch=m,is_mobile=m)
+        p=ctx.new_page();p.on('pageerror',lambda e:errs.append(str(e)));p.on('console',lambda c:errs.append(c.text[:300]) if c.type=='error' else None)
+        def load(q):
+            p.goto(url+q);p.wait_for_function('window.lab');settle(p);p.wait_for_timeout(700)
+        def press():
+            if m and not p.evaluate("document.body.classList.contains('open')"):p.tap('#more');p.wait_for_timeout(300)
+            (p.tap if m else p.click)('#inspectPeak');p.wait_for_timeout(200);return p.evaluate(look)
+        load('?scene=salvo&t=4&detail=low');p.evaluate(hook)
+        if m:p.tap('#more');p.wait_for_timeout(700)
+        p.locator('#inspectPeak').scroll_into_view_if_needed()
+        row=p.evaluate("(()=>{const a=inspectPeak.getBoundingClientRect(),b=exportCsv.getBoundingClientRect();return {same:a.top===b.top&&a.height===b.height,h:a.height,fits:inspectPeak.scrollWidth<=inspectPeak.clientWidth&&exportCsv.scrollWidth<=exportCsv.clientWidth}})()")
+        check(f'peak {w} buttons share one tidy row {row}',row['same'] and row['fits'] and row['h']>=(44 if w==390 else 32))
+        p.evaluate('window._n=0');a=press();p.wait_for_timeout(500)
+        check(f"peak {w} Tears opens a first torn plate with ring, one frame, then rest ({a['i'] and a['i']['id']}, {p.evaluate('window._n')} renders)",
+              not a['hid'] and a['next']=='1/5 ›' and a['ring']==[True] and a['i']['tornSeams']>0 and p.evaluate('window._n')==1)
+        if m:check(f'peak {w} closes the sheet and moves focus to Next',p.evaluate("!document.body.classList.contains('open')&&document.activeElement===insNext"))
+        head=p.evaluate("(()=>{const r=e=>e.getBoundingClientRect(),c=r(inspector),n=r(insNext),x=r(closeInspect),s=r(insStatus);return s.right<=n.left&&n.right<=x.left+1&&x.right<=c.right&&n.top>=c.top})()")
+        check(f'peak {w} card header fits without overlap',head and p.evaluate(wide)==0)
+        p.screenshot(path=f'shots/peak-{w}-tears.png')
+        seen=[a['i']['id']]
+        for _ in range(5):
+            (p.tap if m else p.click)('#insNext');p.wait_for_timeout(80);seen.append(p.evaluate('lab.inspect().id'))
+        check(f'peak {w} Next walks five plates and wraps {seen}',len(set(seen))==5 and seen[0]==seen[5] and p.evaluate("insNext.textContent==='1/5 ›'"))
+        # Escape from inside the card hands focus back, and the label follows the metric.
+        p.focus('#insNext');p.keyboard.press('Escape');p.wait_for_timeout(100)
+        check(f'peak {w} Escape in the card returns focus',p.evaluate("inspector.hidden&&document.activeElement.id")==('more' if m else 'inspectPeak'))
+        p.evaluate("lab.damageMetric('strain');lab.inspectPeak()");lab1=p.evaluate("insNext.getAttribute('aria-label')")
+        p.evaluate("lab.damageMetric('spread')");lab2=p.evaluate("insNext.textContent")
+        p.evaluate("lab.inspect(null);lab.damageMetric('tears');lab.inspectPeak()");lab3=p.evaluate("insNext.getAttribute('aria-label')")
+        check(f'peak {w} label follows the metric {[lab1,lab2,lab3]}','strained' in lab1 and lab2=='Peak ›' and 'to tear' in lab3)
+        # A new metric or moment makes the list stale: Next then finds the peak anew.
+        p.evaluate("document.querySelector('#damageMetric [data-metric=strain]').click()");p.wait_for_timeout(80)
+        check(f'peak {w} new metric marks the list stale',p.evaluate("insNext.textContent==='Peak ›'"))
+        (p.tap if m else p.click)('#insNext');p.wait_for_timeout(150);s=p.evaluate(look)
+        worst=p.evaluate("(()=>{let r=0;for(let i=0;i<lab.views[0].s.Q;i++){const v=lab.views[0].run,s=v.sim;for(let j=0;j<6;j++){const b=i*6+j,P=[[0,1],[1,2],[2,3],[3,0],[0,2],[1,3]][j],A=v.q[i*4+P[0]]*3,B=v.q[i*4+P[1]]*3,l=Math.hypot(v.x[A]-v.x[B],v.x[A+1]-v.x[B+1],v.x[A+2]-v.x[B+2]);if(s.L0[b]>1e-6)r=Math.max(r,(l/s.L0[b]-1)/(s.tear0[b]-1));}}return r})()")
+        check(f"peak {w} Strain picks a plate near the hull's highest load ({s['i']['strain']/s['i']['tearLimit']:.2f} of {worst:.2f})",s['next']=='1/5 ›' and 1<s['i']['strain']/s['i']['tearLimit']<=worst+1e-6)
+        p.evaluate('lab.step(.1)');settle(p)
+        check(f'peak {w} stepping time marks the list stale',p.evaluate("insNext.textContent==='Peak ›'"))
+        p.evaluate('lab.inspectPeak()');p.evaluate('lab.step(.1)');settle(p);p.evaluate('lab.step(-.1)');settle(p)
+        check(f'peak {w} and stays stale on coming back',p.evaluate("insNext.textContent==='Peak ›'"))
+        p.evaluate('document.activeElement.blur()');p.keyboard.press('h');p.wait_for_timeout(200)
+        check(f'peak {w} H hides card and ring',p.evaluate("getComputedStyle(inspector).display==='none'&&!lab.views[0].outline.visible&&lab.inspectPeak()===null"))
+        p.keyboard.press('h');p.wait_for_timeout(200)
+        p.evaluate("lab.inspect(3)");check(f'peak {w} a plate picked by hand has no Next and no ring',p.evaluate('insNext.hidden'))
+        # Nothing to rank: at rest, and with Rigid alone.
+        load('?scene=reactor&tech=rigid&t=2&detail=low')
+        off=p.evaluate("(()=>{inspectPeak.focus();inspectPeak.click();return {off:inspectPeak.getAttribute('aria-disabled'),tip:inspectPeak.title,hid:inspector.hidden}})()")
+        check(f'peak {w} Rigid keeps the button off {off}',off['off']=='true' and off['hid'] and 'Rigid' in off['tip'])
+        for q,tech in [('tech=bent&t=2','bent'),('tech=baked&t=2','baked'),('tech=rigid&with=live&t=2','live'),('tech=live&with=bent&wipe=1&t=2','live')]:
+            load('?scene=reactor&detail=low&'+q);a=press()
+            ok=a['i'] and a['i']['tech']==tech and all(a['ring'])
+            if 'with' in q:
+                p.evaluate('lab.swapCompare()');p.wait_for_timeout(150);c=p.evaluate(look)
+                ok=ok and c['i']['tech']==tech and c['i']['id']==a['i']['id'] and c['next']==a['next']
+            p.screenshot(path=f"shots/peak-{w}-{q.split('&t')[0].replace('&','-').replace('=','-')}.png")
+            check(f'peak {w} {q} ranks {tech}',bool(ok))
+        # The curtain opens for a plate it covers, from either side.
+        for q,side in (('tech=live&with=rigid',0),('tech=rigid&with=live',1)):
+            load(f'?scene=reactor&detail=low&wipe=1&t=2&{q}');got=[]
+            for cut in (0,1,99,100):
+                p.evaluate(f'lab.inspect(null);lab.cut({cut});lab.inspectPeak()');p.wait_for_timeout(120)
+                got.append(p.evaluate("i=>{const v=lab.views[i],a=v.outline.ringAt,c=lab.stage.camera,x=(c.position.clone().set(a.x,a.y,a.z).project(c).x+1)/2*v.rect[2];return lab.inspect().tech==='live'&&x>v.scissor[0]&&x<v.scissor[0]+v.scissor[2]}",side))
+            check(f'peak {w} {q} curtain never hides the listed plate {got}',all(got))
+        p.evaluate("lab.compareMode('split')");p.locator('#compare').evaluate('e=>e.click()');settle(p)
+        check(f'peak {w} no Next when only Rigid is left',p.evaluate('lab.views.length===1&&insNext.hidden'))
+        load('?scene=salvo&tech=bent&t=1&detail=low');p.evaluate('lab.inspectPeak()')
+        gap=p.evaluate("[insStatus.textContent,insNext.getBoundingClientRect().left-insStatus.getBoundingClientRect().right,closeInspect.getBoundingClientRect().right-inspector.getBoundingClientRect().right]")
+        check(f'peak {w} the longest badge clears Next {gap}',gap[0]=='Section seam' and gap[1]>=6 and gap[2]<=0)
+        for q in ('scene=reactor&cut=side&t=2','scene=reactor&cut=slice&t=2','scene=well&t=4'):
+            load('?detail=low&'+q);a=press()
+            drawn=p.evaluate("(()=>{const v=lab.views[0],s=v.s,i=lab.inspect().index,c=lab.stage.u.uCut.value,r=s.centre;return !lab.inspect().consumed&&(c.x*r[i*3]+c.y*r[i*3+1]+c.z*r[i*3+2]<=c.w+.5)})()")
+            p.screenshot(path=f"shots/peak-{w}-{q.split('&t')[0].replace('&','-').replace('=','-')}.png")
+            check(f'peak {w} {q} picks steel that is still drawn',a['i'] is not None and drawn)
+        check(f'peak {w} no browser errors {errs}',not errs)
+        ctx.close()
 def well(b):
     """The fifth scene is reachable, shareable and visible on both layouts."""
     os.makedirs('shots',exist_ok=True)
@@ -2499,6 +2581,9 @@ with sync_playwright() as pw:
     if 'materials' in parts:materials(b)
     if 'loop' in parts:loop(b)
     if 'inspect' in parts:inspect(b)
+    if 'peak' in parts:peak(b,(1440,900))
+    if 'peak-phone' in parts:peak(b,(390,844))
+    if 'peak-side' in parts:peak(b,(844,390))
     if 'well' in parts:well(b)
     if 'salvo' in parts:salvo(b)
     b.close()

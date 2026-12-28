@@ -10,7 +10,7 @@ import {scenarios,inward,place} from './scenarios.js';
 import {LiveRun,BakedRun,Story} from './runs.js';
 import {ChunkRun} from './chunks.js';
 import {buildDamageCsv} from './damage.js';
-import {pickPlate,inspectPlate,PlateOutline} from './inspect.js';
+import {pickPlate,inspectPlate,rankHotPlates,canRank,PlateOutline} from './inspect.js';
 import {stepOrbit,turnDistance} from './orbit.js';
 import {clamp,mix,smooth} from './util.js';
 
@@ -306,7 +306,7 @@ function linkFor(includeTime=false){
   u.search=s?'?'+s:'';u.hash='';
   return u.href;
 }
-let urlTimer=0,urlAt=0,lastUrl='',measuring=false,copyTimer=0,saveTimer=0,csvTimer=0;
+let urlTimer=0,urlAt=0,lastUrl='',measuring=false,copyTimer=0,saveTimer=0,csvTimer=0,peakTimer=0;
 function writeUrl(url){
   if(test||measuring||url===lastUrl)return;
   clearTimeout(urlTimer);lastUrl=url;urlAt=performance.now();
@@ -724,7 +724,7 @@ function activePlate(){
 function applyInspectVisual(v){
   const p=activePlate();
   stage.u.uPick.value=p;
-  if(p>=0&&v.seen>=-8)v.outline.update(v,p,stage.camera.position,state.stress);
+  if(p>=0&&v.seen>=-8)v.outline.update(v,p,stage.camera.position,state.stress,inspected.peak?[v.rect[2],v.rect[3],stage.dpr]:null);
   else v.outline.hide();
 }
 function clearInspect(redraw=true){
@@ -735,6 +735,12 @@ function clearInspect(redraw=true){
   $('inspector').classList.remove('top');
   for(const v of views)v.outline.hide();
   if(redraw)wake();
+}
+// Closed by the visitor: focus inside the card goes back to where the card came from.
+function closeInspector(){
+  const inside=$('inspector').contains(document.activeElement),peak=inspected?.peak;
+  clearInspect(true);$('announced').textContent='Plate inspector closed';
+  if(inside)(small.matches?$('more'):peak?$('inspectPeak'):null)?.focus({preventScroll:true});
 }
 function setInspect(plate,tech=null){
   clearTimeout(inspectTimer);inspectTimer=0;
@@ -750,6 +756,7 @@ function updateInspect(force=false){
   if(!inspected){$('inspector').hidden=true;return;}
   const v=inspectView();
   if(!v||v.s!==inspected.s||inspected.plate>=v.s.Q){clearInspect(false);return;}
+  syncNext();
   const info=inspectPlate(v,inspected.plate,metres());
   const strainPct=Math.abs(info.strain)*100;
   const strainTxt=strainPct<.05?'0.0%':(info.strain>0?'+':'−')+(strainPct<99.95?strainPct.toFixed(1):Math.round(strainPct))+'%';
@@ -795,16 +802,74 @@ function pickAt(cx,cy,shellOnly=false){
   const hit=pickPlate(v,cam,mx,my,cutPlane(),6,shellOnly);
   return {hit,tech:v.tech,s:v.s};
 }
-function commitInspect(picked){
+// The list behind Next holds for one moment of one run, seen one way.
+const peakMode=()=>damageMetric==='tears'?'tears':'strain';
+const peakKey=v=>[v.run.t,...cutPlane(),damageMetric].join();
+const peakFresh=()=>{
+  const p=inspected?.peak,v=p&&inspectView();
+  // Once left it stays stale: a moment come back to on the tape is not quite the solver's own.
+  if(p&&!p.stale)p.stale=v!==peakView()||p.run!==v.run||p.key!==peakKey(v);
+  return Boolean(p&&!p.stale);
+};
+function peakView(){
+  const list=views.filter(v=>canRank(v)&&v.seen>=-8);
+  return list.find(v=>v.tech===inspected?.tech)??list.find(v=>(v.scissor??v.rect)[2]>0)??list[0]??null;
+}
+// A listed plate may lie on the covered side of the curtain: draw it just past.
+function uncover(v,plate){
+  if(!isWipe())return;
+  stepCamera(0,true);aim(state.t,v);
+  const cam=stage.camera,at=new Vector3(),{x,q}=v.run;
+  cam.aspect=v.rect[2]/v.rect[3];cam.updateProjectionMatrix();cam.updateMatrixWorld();
+  for(let k=0;k<4;k++){const n=q[plate*4+k]*3;at.x+=x[n]/4;at.y+=x[n+1]/4;at.z+=x[n+2]/4;}
+  const pct=(at.project(cam).x+1)*50,room=2600/innerWidth;
+  setCut(v===views[0]?Math.max(state.cut,pct+room):Math.min(state.cut,pct-room));
+}
+function syncPeak(){
+  const btn=$('inspectPeak'),v=peakView(),ok=Boolean(v&&!baking()&&v.run.t>0);
+  if(ok)btn.removeAttribute('aria-disabled');else btn.setAttribute('aria-disabled','true');
+  btn.title=ok?(peakMode()==='tears'&&v.run.sim?'Inspect the plate that tore first':'Inspect the most strained plate right now'):
+    baking()?'Waiting for bake to finish':views.some(canRank)?'Nothing is strained yet':'Rigid sections do not strain or tear';
+}
+function syncNext(){
+  const btn=$('insNext'),p=inspected?.peak;
+  btn.hidden=!p||!peakView();$('inspector').classList.toggle('peak',Boolean(p));
+  if(!p)return;
+  const fresh=peakFresh(),title=fresh?(p.mode==='tears'?'Next plate to tear':'Next most strained plate'):'Find the peak plate at this moment';
+  const label=fresh?`${title} (${p.rank} of ${p.count})`:title;
+  if(btn.getAttribute('aria-label')===label)return;
+  btn.textContent=fresh?`${p.rank}/${p.count} ›`:'Peak ›';
+  btn.title=title;btn.setAttribute('aria-label',label);
+}
+function inspectPeak(rank=1){
+  if(document.body.classList.contains('plain')||baking())return null;
+  const v=peakView();if(!v)return null;
+  const list=rankHotPlates(v,{cut:cutPlane(),mode:peakMode()});
+  if(!list.length){
+    const btn=$('inspectPeak');clearTimeout(peakTimer);
+    btn.textContent=$('announced').textContent='No strain yet';
+    peakTimer=setTimeout(()=>{btn.textContent='Inspect peak';$('announced').textContent='';},1800);
+    return null;
+  }
+  const at=((rank-1)%list.length+list.length)%list.length,hot=list[at];
+  const sheet=small.matches&&document.body.classList.contains('open');
+  closePanel();
+  commitInspect({hit:hot.plate,tech:v.tech,s:v.s},{run:v.run,key:peakKey(v),mode:hot.mode,rank:at+1,count:list.length});
+  uncover(v,hot.plate);
+  if(sheet)$('insNext').focus({preventScroll:true});
+  return hot.plate;
+}
+const nextPeak=()=>inspectPeak(peakFresh()?inspected.peak.rank+1:1);
+function commitInspect(picked,peak=null){
   if(!picked||picked.skip||document.body.classList.contains('plain')||baking())return null;
   if(picked.hit===null){clearInspect(true);return null;}
   const v=views.find(k=>k.tech===picked.tech&&k.s===picked.s)??(views[0]?.s===picked.s?views[0]:null);
   if(!v||picked.hit>=v.s.Q)return null;
-  inspected={plate:picked.hit,tech:v.tech,s:v.s};inspectKey='';
+  inspected={plate:picked.hit,tech:v.tech,s:v.s,peak};inspectKey='';
   updateInspect(true);
   wake();
   const info=inspectPlate(v,picked.hit,metres());
-  $('announced').textContent=`Plate #${info.id}, ${info.zone}, ${info.status}`;
+  $('announced').textContent=`${peak?`${peak.rank} of ${peak.count}: `:''}Plate #${info.id}, ${info.zone}, ${info.status}`;
   return picked.hit;
 }
 function inspectAt(cx,cy){return commitInspect(pickAt(cx,cy));}
@@ -944,6 +1009,7 @@ function setDamageMetric(m,manual=true){
   damageMetric=m;
   document.querySelectorAll('#damageMetric button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.metric===damageMetric)));
   updateDamage(goal??state.t,true);
+  updateInspect();syncPeak();
 }
 function niceMax(v,minTop){
   if(v<=minTop)return minTop;
@@ -1112,6 +1178,7 @@ function readout(t){
   updateInspect();
   syncSave();
   syncCsv();
+  syncPeak();
 }
 function draw(dt){
   const def=scenarios[state.scene];
@@ -1423,9 +1490,11 @@ function wire(){
     else{document.body.classList.add('open');$('more').setAttribute('aria-expanded','true');layout();updateDamage(goal??state.t,true);}
   };
   $('closePanel').onclick=()=>closePanel(true);
-  $('closeInspect').onclick=()=>{clearInspect(true);$('announced').textContent='Plate inspector closed';};
+  $('closeInspect').onclick=closeInspector;
   small.addEventListener('change',()=>{if(!small.matches){closePanel();updateDamage(goal??state.t,true);}});
-  $('measure').onclick=measure;$('exportCsv').onclick=exportCsv;$('resetHull').onclick=resetHull;$('home').onclick=controls;$('savePng').onclick=savePng;
+  $('measure').onclick=measure;$('exportCsv').onclick=exportCsv;
+  $('inspectPeak').onclick=()=>{if($('inspectPeak').getAttribute('aria-disabled')!=='true')inspectPeak();};$('insNext').onclick=nextPeak;
+  $('resetHull').onclick=resetHull;$('home').onclick=controls;$('savePng').onclick=savePng;
   document.querySelectorAll('#materials button').forEach(b=>b.onclick=()=>{if(b.getAttribute('aria-disabled')==='true')return;setMaterial(b.dataset.material);});
   document.querySelectorAll('#angles button').forEach(b=>b.onclick=()=>setAngle(b.dataset.angle));
   addEventListener('keydown',e=>{
@@ -1434,7 +1503,7 @@ function wire(){
       e.preventDefault();closePanel(true);return;
     }
     if(e.key==='Escape'&&!e.defaultPrevented&&!document.body.classList.contains('plain')&&inspected){
-      e.preventDefault();clearInspect(true);$('announced').textContent='Plate inspector closed';return;
+      e.preventDefault();closeInspector();return;
     }
     if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!e.defaultPrevented&&(e.target.id==='time'||(!e.target.matches('input,select,textarea')&&!e.target.isContentEditable&&!e.target.closest('[role="radiogroup"],[role="slider"]')))){
       e.preventDefault();
@@ -1479,7 +1548,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,swapCompare,damageMetric:setDamageMetric,damageCsv,exportCsv,loop:setLoop,inspect:(plate,tech)=>plate===undefined?(inspected&&inspectView()?inspectPlate(inspectView(),inspected.plate,metres()):null):setInspect(plate,tech),inspectAt,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,swapCompare,damageMetric:setDamageMetric,damageCsv,exportCsv,loop:setLoop,inspect:(plate,tech)=>plate===undefined?(inspected&&inspectView()?inspectPlate(inspectView(),inspected.plate,metres()):null):setInspect(plate,tech),inspectAt,inspectPeak,nextPeak,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();

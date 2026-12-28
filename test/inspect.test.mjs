@@ -6,7 +6,7 @@ import {LiveRun,BakedRun} from '../src/runs.js';
 import {ChunkRun} from '../src/chunks.js';
 import {Skin} from '../src/skin.js';
 import {scenarios} from '../src/scenarios.js';
-import {pickPlate,inspectPlate,splitBefore} from '../src/inspect.js';
+import {pickPlate,inspectPlate,rankHotPlates,splitBefore} from '../src/inspect.js';
 
 const hull=def=>merge((def?.hulls??[{design:'ship'}]).map(h=>buildHull({design:h.design,tier:'low'})));
 const plain={strength:1,ductility:1,energy:1};
@@ -168,4 +168,60 @@ test('all Q plates match status and tearLimit across Live frontier, rewound Live
     assert.ok(yieldedCount>20&&tornCount>20,`${name} expected both Yielded (${yieldedCount}) and Torn (${tornCount})`);
     assert.ok(overLimitUntorn<=3,`${name} had ${overLimitUntorn} untorn plates with strain > tearLimit + 2%`);
   }
+});
+
+test('rankHotPlates puts the worst drawn plates first and agrees with the inspector',()=>{
+  const def=scenarios.strike,s=hull(def),run=new LiveRun(s,def,plain),v=mockView(def,'live',run);
+  const pose=()=>v.skin.pose({x:run.x,q:run.q,N:run.N,origin:run.origin,heat:run.heat});
+  run.to(0);pose();
+  assert.deepEqual(rankHotPlates(v),[],'nothing is strained at rest');
+  run.to(3);pose();
+  const hot=rankHotPlates(v),all=rankHotPlates(v,{limit:s.Q});
+  assert.equal(hot.length,5);
+  assert.deepEqual(hot,all.slice(0,5));
+  for(let i=1;i<all.length;i++)assert.ok(all[i-1].score>=all[i].score);
+  for(const {plate,score} of all.slice(0,20)){
+    const info=inspectPlate(v,plate);
+    assert.ok(Math.abs(score-info.strain/info.tearLimit)<1e-9,`plate ${plate}: ${score} vs card`);
+  }
+  // Rewinding ranks what is shown, not the solver's frontier.
+  run.to(1);pose();const before=rankHotPlates(v);
+  assert.notDeepEqual(before,hot);
+  run.to(3);pose();run.to(1);pose();
+  assert.deepEqual(rankHotPlates(v),before);
+});
+
+test('rankHotPlates lists the first torn plates in Tears mode, on Live and Baked alike',()=>{
+  for(const name of ['reactor','salvo','collision']){
+    const def=scenarios[name],s=hull(def),run=new LiveRun(s,def,plain),v=mockView(def,'live',run);
+    run.to(2.5);v.skin.bays.fill(1);
+    const list=rankHotPlates(v,{mode:'tears',limit:s.Q}),first=run.sim.events[0];
+    assert.equal(list[0].time,first.time,name);
+    for(let i=1;i<list.length;i++)assert.ok(list[i-1].time<=list[i].time);
+    const torn=Array.from({length:s.Q},(_,i)=>i).filter(i=>inspectPlate(v,i).tornSeams>0);
+    assert.deepEqual(list.map(p=>p.plate).sort((a,b)=>a-b),torn,`${name}: the list is exactly the torn plates`);
+    // Before the first tear it falls back to strain, also when the tape already knows better.
+    run.to(first.time-.02);
+    assert.ok(rankHotPlates(v,{mode:'tears'}).every(p=>p.mode==='strain'));
+    const baked=new BakedRun(s,def,plain);while(!baked.bake(1e9));
+    baked.to(2.5);const bv=mockView(def,'baked',baked);bv.skin.bays.fill(1);
+    assert.deepEqual(rankHotPlates(bv,{mode:'tears'}),list.slice(0,5));
+  }
+});
+
+test('rankHotPlates skips closed bays, steel behind the cut and steel the well took',()=>{
+  const def=scenarios.well,s=hull(def),run=new LiveRun(s,def,plain),v=mockView(def,'live',run);
+  run.to(4);
+  assert.ok(rankHotPlates(v,{limit:s.Q}).every(p=>s.kind[p.plate]===KIND.shell||s.kind[p.plate]===KIND.cap),'closed bays hide decks');
+  v.skin.bays.fill(1);
+  const all=rankHotPlates(v,{limit:s.Q});
+  assert.ok(all.some(p=>s.kind[p.plate]!==KIND.shell&&s.kind[p.plate]!==KIND.cap));
+  const r=run.well.cut(4);
+  assert.ok(r>50&&all.every(p=>run.well.outer[p.plate]>=r));
+  const cut=rankHotPlates(v,{cut:[0,0,1,-7.5],limit:s.Q});
+  assert.ok(cut.length&&cut.every(p=>s.centre[p.plate*3+2]<=-7.4));
+  const rigid=new ChunkRun(s,def,{...plain,bent:false}),bent=new ChunkRun(s,def,{...plain,bent:true});
+  rigid.to(4);bent.to(4);
+  assert.deepEqual(rankHotPlates(mockView(def,'rigid',rigid)),[]);
+  assert.equal(rankHotPlates(mockView(def,'bent',bent),{mode:'tears'})[0].mode,'strain');
 });

@@ -1,4 +1,4 @@
-import {Raycaster,Vector2,Vector3,Triangle,Sphere,BufferGeometry,BufferAttribute,LineLoop,RawShaderMaterial,Scene,GLSL3} from 'three';
+import {Raycaster,Vector2,Vector3,Triangle,Sphere,BufferGeometry,BufferAttribute,LineLoop,Mesh,Vector4,RawShaderMaterial,Scene,GLSL3,DoubleSide} from 'three';
 import {KIND} from './structure.js';
 import {clamp} from './util.js';
 import {cuts} from './shaders.js';
@@ -17,14 +17,16 @@ function dist3(x,a,b){
 
 // Sim.split appends nodes monotonically, so the first tear event with
 // ev.other >= nodeId is the exact tick when nodeId was created.
-export function splitTime(events,nodeId){
-  if(!events?.length)return Infinity;
+function splitIndex(events,nodeId){
   let lo=0,hi=events.length;
   while(lo<hi){
     const m=(lo+hi)>>1;
     if(events[m].other<nodeId)lo=m+1;else hi=m;
   }
-  return lo<events.length?events[lo].time:Infinity;
+  return lo;
+}
+export function splitTime(events,nodeId){
+  return events?.[splitIndex(events,nodeId)]?.time??Infinity;
 }
 export function splitBefore(events,nodeId,t){
   return splitTime(events,nodeId)<=t+1e-6;
@@ -42,19 +44,39 @@ export function nodeAtTime(sim,node,t){
   return cur;
 }
 
-// Raycast against the currently deformed plate quads of a view, honoring
-// both bay visibility (matching Model.show) and GPU Cutaway clipping.
-export function pickPlate(view,camera,ndcX,ndcY,cut=[0,0,0,0],near=6,shellOnly=false){
-  const {s,run,skin}=view,x=run.x,q=run.q,rest=s.rest,rq=s.quads,Q=s.Q;
-  _ray.setFromCamera(_ndc.set(ndcX,ndcY),camera);
-  const ray=_ray.ray,orig=ray.origin,minD2=near*near;
-  const cutOn=cut[0]*cut[0]+cut[1]*cut[1]+cut[2]*cut[2]>.5;
-  const radius=run.well?.cut(run.t)??0;
-  const see=new Uint8Array(s.bays);
+// Index of the tear event that first parted two nodes, or Infinity. Children
+// always have higher ids than their parent, so climbing from the higher id
+// meets at the common ancestor, and the oldest node passed made the split.
+function partedAt(sim,u,v){
+  let first=Infinity;
+  while(u!==v){
+    if(u<v)[u,v]=[v,u];
+    if(u<sim.s.N)return Infinity;
+    first=Math.min(first,splitIndex(sim.events,u));
+    u=sim.parent[u];
+  }
+  return first;
+}
+
+// Bays whose inside is drawn (matching Model.show).
+function openBays(view,cutOn){
+  const {s,skin}=view,see=new Uint8Array(s.bays);
   if(cutOn)see.fill(1);
   else if(skin?.bays){
     for(let b=0;b<s.bays;b++)if(skin.bays[b])for(let k=b-1;k<=b+1;k++)if(k>=0&&k<s.bays)see[k]=1;
   }
+  return see;
+}
+
+// Raycast against the currently deformed plate quads of a view, honoring
+// both bay visibility (matching Model.show) and GPU Cutaway clipping.
+export function pickPlate(view,camera,ndcX,ndcY,cut=[0,0,0,0],near=6,shellOnly=false){
+  const {s,run}=view,x=run.x,q=run.q,rest=s.rest,rq=s.quads,Q=s.Q;
+  _ray.setFromCamera(_ndc.set(ndcX,ndcY),camera);
+  const ray=_ray.ray,orig=ray.origin,minD2=near*near;
+  const cutOn=cut[0]*cut[0]+cut[1]*cut[1]+cut[2]*cut[2]>.5;
+  const radius=run.well?.cut(run.t)??0;
+  const see=openBays(view,cutOn);
   const clipped=(i,ia,ib,ic,va,vb,vc)=>{
     if(!cutOn&&!radius)return false;
     Triangle.getBarycoord(_hit,va,vb,vc,_bary);
@@ -89,6 +111,92 @@ export function pickPlate(view,camera,ndcX,ndcY,cut=[0,0,0,0],near=6,shellOnly=f
   return best;
 }
 
+// Per-bar strain and immutable initial tear limit (tear0). In tension, strain and
+// limit come from the same governing bar (highest stretch / tearLimit ratio) so an
+// untorn diagonal never reads above an edge limit. `load` is that ratio, unclamped.
+function plateStrain(view,plate){
+  const {s,run}=view,{x,q}=run,sim=run.sim??null,o=plate*4;
+  const tearArr=sim?(sim.tear0??sim.tear):null;
+  let strain=0,absStrain=0,stretch=0,compress=0,tearLimit=null,yieldLimit=null,load=0;
+  let minEdgeLimit=null,govTensStrain=0,govTensLimit=null;
+  const activeStrain=(run.t??0)>0&&Boolean(sim||run.bent);
+  for(let j=0;j<6;j++){
+    const b=plate*6+j,ia=pairs[j][0],ib=pairs[j][1];
+    const l0=sim?sim.L0[b]:dist3(s.rest,s.quads[o+ia],s.quads[o+ib]);
+    if(l0<1e-6)continue;
+    let tl=null;
+    if(sim){
+      const yl=sim.y0[b];
+      if(yieldLimit===null||yl<yieldLimit)yieldLimit=yl;
+      tl=Math.max(1e-6,tearArr[b]-1);
+      if(j<4&&(minEdgeLimit===null||tl<minEdgeLimit))minEdgeLimit=tl;
+    }
+    if(!activeStrain)continue;
+    const l=dist3(x,q[o+ia],q[o+ib]),e=l/l0-1,ae=Math.abs(e);
+    if(ae>absStrain){absStrain=ae;strain=e;}
+    if(e>stretch)stretch=e;
+    if(-e>compress)compress=-e;
+    if(sim&&e>0){
+      const r=e/tl;
+      if(r>load){load=r;govTensStrain=e;govTensLimit=tl;}
+    }
+  }
+  if(sim){
+    if(govTensLimit!==null&&load>=.25){
+      strain=govTensStrain;tearLimit=govTensLimit;
+    }else if(compress>stretch){
+      strain=-compress;tearLimit=minEdgeLimit??.2;
+    }else{
+      strain=stretch;tearLimit=minEdgeLimit??.2;
+    }
+  }
+  return {strain,absStrain,stretch,compress,tearLimit,yieldLimit,load};
+}
+
+export const canRank=view=>Boolean(view?.run.sim||view?.run.bent);
+
+// The hardest strained plates at the view's displayed moment, worst first. With
+// mode 'tears' the plates that broke first, once something has. Only steel that is
+// drawn counts: not what Cutaway or the well took, nor the inside of closed bays.
+export function rankHotPlates(view,{cut=[0,0,0,0],mode='strain',limit=5}={}){
+  const {s,run}=view,sim=run.sim??null,t=run.t??0;
+  if(!canRank(view)||t<=0)return [];
+  const cutOn=cut[0]*cut[0]+cut[1]*cut[1]+cut[2]*cut[2]>.5,see=openBays(view,cutOn);
+  const radius=run.well?.cut(t)??0;
+  const drawn=i=>{
+    const kind=s.kind[i];
+    if(kind!==KIND.shell&&kind!==KIND.cap&&!see[s.bay[i]])return false;
+    let X=0,Y=0,Z=0;
+    for(let k=0;k<4;k++){const j=s.quads[i*4+k]*3;X+=s.rest[j]/4;Y+=s.rest[j+1]/4;Z+=s.rest[j+2]/4;}
+    return !(cutOn&&X*cut[0]+Y*cut[1]+Z*cut[2]>cut[3]||radius>0&&run.well.contains(X,Y,Z,radius));
+  };
+  const top=score=>{
+    const list=[];
+    for(let i=0;i<s.Q;i++)if(drawn(i)){const c=score(i);if(c)list.push({plate:i,...c});}
+    return list.sort((a,b)=>b.score-a.score||a.plate-b.plate).slice(0,limit);
+  };
+  if(mode==='tears'&&sim){
+    const ev=sim.events,q=run.q;
+    const first=top(i=>{
+      let at=Infinity;
+      for(let e=0;e<4;e++){
+        const m=i*4+e,k=s.next[m];
+        if(k<0)continue;
+        at=Math.min(at,partedAt(sim,q[m],q[k*4+s.nextA[m]]),partedAt(sim,q[i*4+((e+1)&3)],q[k*4+s.nextB[m]]));
+      }
+      if(!(ev[at]?.time<=t+1e-6))return null;
+      // One tear parts several plates: the one whose bar gave way goes first.
+      return {score:-at+(ev[at].quad===i?.5:0),time:ev[at].time,mode:'tears'};
+    });
+    if(first.length)return first;
+  }
+  return top(i=>{
+    const {load,absStrain}=plateStrain(view,i);
+    // Below what the card shows as 0.0% there is nothing to point at.
+    return absStrain<5e-4?null:{score:sim?load:absStrain,mode:'strain'};
+  });
+}
+
 // Pure read-only per-plate inspection snapshot at the view's displayed moment.
 export function inspectPlate(view,plate,metresLen=1200){
   if(!view||plate==null||plate<0||plate>=view.s.Q)return null;
@@ -115,43 +223,8 @@ export function inspectPlate(view,plate,metresLen=1200){
   const distance=Math.hypot(cx-origin[0],cy-origin[1],cz-origin[2])*(metresLen/1200);
   const distLabel=run.well?'From well':def.short==='Blast'?'From blast':def.short==='Twist'?'From source':'From impact';
 
-  // Per-bar strain, yield check, and immutable initial tear limit (tear0).
-  // When in tension, report strain and tear limit from the same governing bar
-  // (highest stretch / tearLimit ratio) so an untorn diagonal never reads above an edge limit.
-  const tearArr=sim?(sim.tear0??sim.tear):null;
-  let strain=0,absStrain=0,stretch=0,compress=0,tearLimit=null,yieldLimit=null,tearRatio=0;
-  let minEdgeLimit=null,govTensStrain=0,govTensLimit=null;
-  const activeStrain=t>0&&(hasSim||run.bent);
-  for(let j=0;j<6;j++){
-    const b=plate*6+j,ia=pairs[j][0],ib=pairs[j][1];
-    const l0=hasSim?sim.L0[b]:dist3(s.rest,s.quads[o+ia],s.quads[o+ib]);
-    if(l0<1e-6)continue;
-    let tl=null;
-    if(hasSim){
-      const yl=sim.y0[b];
-      if(yieldLimit===null||yl<yieldLimit)yieldLimit=yl;
-      tl=Math.max(1e-6,tearArr[b]-1);
-      if(j<4&&(minEdgeLimit===null||tl<minEdgeLimit))minEdgeLimit=tl;
-    }
-    if(!activeStrain)continue;
-    const l=dist3(x,q[o+ia],q[o+ib]),e=l/l0-1,ae=Math.abs(e);
-    if(ae>absStrain){absStrain=ae;strain=e;}
-    if(e>stretch)stretch=e;
-    if(-e>compress)compress=-e;
-    if(hasSim&&e>0){
-      const r=e/tl;
-      if(r>tearRatio){tearRatio=r;govTensStrain=e;govTensLimit=tl;}
-    }
-  }
-  if(hasSim){
-    if(govTensLimit!==null&&tearRatio>=.25){
-      strain=govTensStrain;tearLimit=govTensLimit;
-    }else if(compress>stretch){
-      strain=-compress;tearLimit=minEdgeLimit??.2;
-    }else{
-      strain=stretch;tearLimit=minEdgeLimit??.2;
-    }
-  }
+  const {strain,absStrain,stretch,compress,tearLimit,yieldLimit,load}=plateStrain(view,plate);
+  let tearRatio=load;
 
   // Yielded state from exact first-yield timestamp recorded in Sim.solve (identical across live, rewind, and Baked).
   const yielded=hasSim&&t>0&&(
@@ -223,12 +296,48 @@ void main(){
 const outlineFrag=`precision highp float;
 ${cuts}
 uniform vec3 uColor;
+uniform float uAlpha;
 in vec3 vRest;
 out vec4 o;
 void main(){
   if(clipped(vRest))discard;
-  o=vec4(uColor,1.);
+  o=vec4(uColor,uAlpha);
 }`;
+
+// A ring of fixed width on screen, so that a plate found from the list is easy to
+// spot on a whole hull. It never gets smaller than a fingertip and grows with the plate.
+const ringVert=`precision highp float;
+uniform mat4 viewMatrix,projectionMatrix;
+uniform vec4 uAt,uScreen;
+in vec3 position;
+out float vEdge;
+void main(){
+  vEdge=position.z;
+  vec4 c=projectionMatrix*viewMatrix*vec4(uAt.xyz,1.);
+  float r=max(15.*uScreen.z,projectionMatrix[1][1]*uAt.w/c.w*uScreen.y*.5);
+  c.xy+=position.xy*(r+position.z*2.2*uScreen.z)*2./uScreen.xy*c.w;
+  gl_Position=c;
+}`;
+const ringFrag=`precision highp float;
+${cuts}
+uniform vec3 uColor,uRest;
+in float vEdge;
+out vec4 o;
+void main(){
+  if(clipped(uRest))discard;
+  float a=abs(vEdge);
+  o=vec4(mix(uColor,vec3(0.),smoothstep(.3,.5,a)),.95*(1.-smoothstep(.6,1.,a)));
+}`;
+function ringGeometry(n=56){
+  const at=[];
+  for(let i=0;i<n;i++){
+    const [a,b]=[i,i+1].map(k=>k/n*Math.PI*2),[A,B]=[[Math.cos(a),Math.sin(a)],[Math.cos(b),Math.sin(b)]];
+    at.push(...A,-1,...A,1,...B,1,...A,-1,...B,1,...B,-1);
+  }
+  const g=new BufferGeometry();
+  g.setAttribute('position',new BufferAttribute(Float32Array.from(at),3));
+  return g;
+}
 
 export class PlateOutline{
   constructor(uCut,uWell){
@@ -240,15 +349,35 @@ export class PlateOutline{
     this.uColor={value:new Vector3(.45,.94,1.)};
     this.material=new RawShaderMaterial({
       glslVersion:GLSL3,vertexShader:outlineVert,fragmentShader:outlineFrag,
-      uniforms:{uCut,uWell,uColor:this.uColor},depthTest:true,depthWrite:false,
+      uniforms:{uCut,uWell,uColor:this.uColor,uAlpha:{value:1}},depthTest:true,depthWrite:false,
+    });
+    // A plate found from the list may sit inside the hull or on its far side:
+    // the same contour shows faintly through the steel in front of it.
+    this.through=new RawShaderMaterial({
+      glslVersion:GLSL3,vertexShader:outlineVert,fragmentShader:outlineFrag,
+      uniforms:{uCut,uWell,uColor:this.uColor,uAlpha:{value:.6}},depthTest:false,depthWrite:false,transparent:true,
     });
     this.line=new LineLoop(g,this.material);
     this.line.frustumCulled=false;
     this.scene=new Scene();
     this.scene.add(this.line);
+    this.ghost=new LineLoop(g,this.through);
+    this.ghost.frustumCulled=false;
+    this.scene.add(this.ghost);
+    this.ringAt=new Vector4();this.ringRest=new Vector3();this.screen=new Vector4(1,1,1,0);
+    this.ring=new Mesh(ringGeometry(),new RawShaderMaterial({
+      glslVersion:GLSL3,vertexShader:ringVert,fragmentShader:ringFrag,
+      uniforms:{uCut,uWell,uColor:this.uColor,uAt:{value:this.ringAt},uRest:{value:this.ringRest},uScreen:{value:this.screen}},
+      depthTest:false,depthWrite:false,transparent:true,side:DoubleSide,
+    }));
+    this.ring.frustumCulled=false;
+    this.scene.add(this.ring);
     this.visible=false;
   }
-  update(view,plate,camPos,stressView=false){
+  update(view,plate,camPos,stressView=false,found=null){
+    // `found` is [width, height, dpr] of the view when the plate came from the list.
+    this.ghost.visible=this.ring.visible=Boolean(found);
+    if(found)this.screen.set(...found,0);
     const {s,run}=view;
     if(plate==null||plate<0||plate>=s.Q){this.visible=false;return;}
     const x=run.x,q=run.q,rest=s.rest,rq=s.quads,o=plate*4;
@@ -260,6 +389,10 @@ export class PlateOutline{
       r[k][0]=rest[ri];r[k][1]=rest[ri+1];r[k][2]=rest[ri+2];
       cx+=w[k][0]*.25;cy+=w[k][1]*.25;cz+=w[k][2]*.25;
     }
+    let far=0;
+    for(const p of w)far=Math.max(far,Math.hypot(p[0]-cx,p[1]-cy,p[2]-cz));
+    this.ringAt.set(cx,cy,cz,far*1.15);
+    this.ringRest.set(...[0,1,2].map(m=>(r[0][m]+r[1][m]+r[2][m]+r[3][m])*.25));
     const ux=w[2][0]-w[0][0],uy=w[2][1]-w[0][1],uz=w[2][2]-w[0][2];
     const vx=w[3][0]-w[1][0],vy=w[3][1]-w[1][1],vz=w[3][2]-w[1][2];
     let nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
@@ -287,5 +420,5 @@ export class PlateOutline{
     this.visible=true;
   }
   hide(){this.visible=false;}
-  dispose(){this.geometry.dispose();this.material.dispose();}
+  dispose(){this.geometry.dispose();this.material.dispose();this.through.dispose();this.ring.geometry.dispose();this.ring.material.dispose();}
 }
