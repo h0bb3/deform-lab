@@ -6,7 +6,7 @@ import {LiveRun,BakedRun} from '../src/runs.js';
 import {ChunkRun} from '../src/chunks.js';
 import {Skin} from '../src/skin.js';
 import {scenarios} from '../src/scenarios.js';
-import {pickPlate,inspectPlate,rankHotPlates,splitBefore} from '../src/inspect.js';
+import {pickPlate,inspectPlate,hiddenPlate,plateDelta,rankHotPlates,splitBefore} from '../src/inspect.js';
 
 const hull=def=>merge((def?.hulls??[{design:'ship'}]).map(h=>buildHull({design:h.design,tier:'low'})));
 const plain={strength:1,ductility:1,energy:1};
@@ -113,8 +113,15 @@ test('inspectPlate tracks Intact -> Yielded -> Torn/Detached across Live, rewoun
 
 test('inspectPlate identifies Ship vs Station and stays finite on Slow collision',()=>{
   const def=scenarios.collision,s=hull(def),live=new LiveRun(s,def,plain);
-  live.to(3);
   const v=mockView(def,'live',live);
+  // Both bodies start away from the origin. The station is also rotated.
+  live.to(.1);
+  for(const [i,h] of s.hulls.entries()){
+    const info=inspectPlate(v,h.firstQuad);
+    assert.ok(Math.abs(info.move-.1*Math.hypot(...def.hulls[i].v))<1e-4);
+    assert.equal(inspectPlate(v,h.firstQuad,2400).move,2*info.move);
+  }
+  live.to(3);
   const shipInfo=inspectPlate(v,0,1200);
   const stationInfo=inspectPlate(v,s.hulls[1].firstQuad,1200);
   assert.match(shipInfo.zone,/^Ship · /);
@@ -159,6 +166,9 @@ test('all Q plates match status and tearLimit across Live frontier, rewound Live
       const f=frontier[i],r=inspectPlate(lv,i,1200),b=inspectPlate(bv,i,1200);
       assert.equal(r.status,f.status,`${name} plate ${i} rewind status ${r.status} != frontier ${f.status}`);
       assert.equal(r.tornSeams,f.tornSeams,`${name} plate ${i} rewind seams ${r.tornSeams} != frontier ${f.tornSeams}`);
+      assert.equal(r.tearTime,f.tearTime);
+      assert.equal(b.tearTime,f.tearTime);
+      assert.equal(f.tearTime!==null,f.tornSeams>0);
       assert.equal(b.status,f.status,`${name} plate ${i} baked status ${b.status} != frontier ${f.status}`);
       assert.equal(b.tornSeams,f.tornSeams,`${name} plate ${i} baked seams ${b.tornSeams} != frontier ${f.tornSeams}`);
       if(f.status==='Yielded')yieldedCount++;
@@ -197,6 +207,7 @@ test('rankHotPlates lists the first torn plates in Tears mode, on Live and Baked
     run.to(2.5);v.skin.bays.fill(1);
     const list=rankHotPlates(v,{mode:'tears',limit:s.Q}),first=run.sim.events[0];
     assert.equal(list[0].time,first.time,name);
+    for(const {plate,time} of list)assert.equal(inspectPlate(v,plate).tearTime,time);
     for(let i=1;i<list.length;i++)assert.ok(list[i-1].time<=list[i].time);
     const torn=Array.from({length:s.Q},(_,i)=>i).filter(i=>inspectPlate(v,i).tornSeams>0);
     assert.deepEqual(list.map(p=>p.plate).sort((a,b)=>a-b),torn,`${name}: the list is exactly the torn plates`);
@@ -207,6 +218,72 @@ test('rankHotPlates lists the first torn plates in Tears mode, on Live and Baked
     baked.to(2.5);const bv=mockView(def,'baked',baked);bv.skin.bays.fill(1);
     assert.deepEqual(rankHotPlates(bv,{mode:'tears'}),list.slice(0,5));
   }
+});
+
+test('A/B uses first seam time, scales seconds and metres, and never counts a pre-cut gap as a tear',()=>{
+  const def=scenarios.reactor,s=hull(def),live=new LiveRun(s,def,plain);
+  const a=mockView(def,'live',live);
+  live.to(2);
+  a.skin.bays.fill(1);
+  const first=live.sim.events[0];
+  const neighbour=rankHotPlates(a,{mode:'tears',limit:s.Q}).find(p=>p.time===first.time&&p.plate!==first.quad);
+  assert.ok(neighbour,'the same tear opened a neighbouring plate');
+  const i=neighbour.plate,info=inspectPlate(a,i,2400);
+  assert.equal(info.tearTime,first.time*2);
+  assert.ok(info.move>0);
+  for(const tech of ['rigid','bent']){
+    const run=new ChunkRun(s,def,{...plain,bent:tech==='bent'}),b=mockView(def,tech,run);
+    run.to(2);
+    const other=inspectPlate(b,i,2400),ab=plateDelta(info,other),ba=plateDelta(other,info);
+    assert.equal(other.tearTime,null);
+    assert.equal(ab.only,'A');assert.equal(ba.only,'B');assert.equal(ab.tear,null);
+    for(const metric of ['strain','move','heat']){
+      assert.equal(ab[metric],other[metric]-info[metric]);
+      assert.ok(ba[metric]===-ab[metric]);
+    }
+    const gap=Array.from({length:s.Q},(_,j)=>inspectPlate(b,j)).find(p=>p.tornSeams>0);
+    assert.equal(gap.status,'Section seam');assert.equal(gap.tearTime,null);
+  }
+  live.to(first.time-.001);
+  const before=inspectPlate(a,i);
+  assert.equal(before.tearTime,null,'the tape knows the future but the card does not');
+  assert.equal(plateDelta(info,before),null,'no deltas during catch-up');
+  live.to(first.time);
+  assert.equal(inspectPlate(a,i).tearTime,first.time);
+  live.to(0);
+  assert.equal(inspectPlate(a,i).move,0);
+});
+
+test('A/B distinguishes equal tear times, later tears, intact steel and hidden plates',()=>{
+  const def=scenarios.well,s=hull(def),run=new ChunkRun(s,def,plain),v=mockView(def,'rigid',run);
+  run.to(0);
+  const i=run.well.outer.indexOf(Math.min(...run.well.outer)),a=inspectPlate(v,i);
+  assert.deepEqual(plateDelta(a,a),{strain:0,move:0,heat:0,tear:null,only:null});
+  assert.equal(plateDelta(a,inspectPlate(v,i+1)),null);
+  const torn={...a,tearTime:.5},later={...a,tearTime:.75};
+  assert.equal(plateDelta(torn,torn).tear,0);
+  assert.equal(plateDelta(torn,later).tear,.25);
+  assert.equal(plateDelta(later,torn).tear,-.25);
+  const corners=Array.from(s.quads.slice(i*4,i*4+4),n=>s.rest[n*3]);
+  const min=Math.min(...corners),max=Math.max(...corners);
+  assert.ok(max>min);
+  const clipped=inspectPlate(v,i,1200,[1,0,0,min-1]);
+  assert.equal(clipped.hidden,'Clipped');assert.equal(plateDelta(a,clipped),null);
+  assert.equal(inspectPlate(v,i,1200,[1,0,0,(min+max)/2]).hidden,null);
+  run.to(3);
+  const gone=inspectPlate(v,i);
+  assert.equal(gone.hidden,'Swallowed');assert.equal(plateDelta(gone,gone),null);
+  run.to(0);assert.equal(inspectPlate(v,i).hidden,null);
+});
+
+test('a well can swallow just the part left by Cutaway in one view',()=>{
+  const s={quads:[0,1,2,3],rest:[0,-1,0, 3,-1,0, 3,1,0, 0,1,0]};
+  const well={cut:t=>t,outer:[Math.sqrt(10)],contains:(x,y,z,r)=>Math.hypot(x,y,z)<r};
+  const a={s,run:{well,t:1}},b={s,run:{well,t:2}},cut=[1,0,0,1];
+  assert.equal(hiddenPlate(a,0,cut),null);
+  assert.equal(hiddenPlate(b,0,cut),'Clipped');
+  assert.equal(hiddenPlate(b,0,[1,0,0,2]),null,'a new corner lies outside the sphere');
+  assert.equal(hiddenPlate(b,0,null),null);
 });
 
 test('rankHotPlates skips closed bays, steel behind the cut and steel the well took',()=>{

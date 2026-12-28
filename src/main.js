@@ -10,7 +10,7 @@ import {scenarios,inward,place} from './scenarios.js';
 import {LiveRun,BakedRun,Story} from './runs.js';
 import {ChunkRun} from './chunks.js';
 import {buildDamageCsv} from './damage.js';
-import {pickPlate,inspectPlate,rankHotPlates,canRank,PlateOutline} from './inspect.js';
+import {pickPlate,inspectPlate,hiddenPlate,plateDelta,rankHotPlates,canRank,PlateOutline} from './inspect.js';
 import {stepOrbit,turnDistance} from './orbit.js';
 import {clamp,mix,smooth} from './util.js';
 
@@ -251,6 +251,7 @@ function rebuild(keep=[]){
 function retake(){
   state.t=goal??=state.t;kept=true;
   const used=[state.tech,...(state.compare?[state.other]:[])],now=JSON.stringify(params());
+  if(inspected&&state.compare&&inspected.tech===views[1]?.tech&&!used.includes(inspected.tech))inspected.tech=state.other;
   rebuild(views.filter(v=>used.includes(v.tech)&&v.load===now));sync();
 }
 function sourceMoved(scene=state.scene){
@@ -508,7 +509,7 @@ function applyCut(){
   const [x,y,z,w]=cutPlane();
   stage.u.uCut.value.set(x,y,z,w);
 }
-function renderStill(dt=0){
+function renderStill(dt=0,clean=false){
   const k=orbit.target,far=shadowRadius();
   stage.u.uStressView.value=state.stress?1:0;
   stage.u.uPlateGrid.value=state.plates?1:0;
@@ -517,7 +518,7 @@ function renderStill(dt=0){
   stage.u.uStreak.value=.05;
   stepCamera(dt,dt===0);
   for(const v of views){
-    stage.u.uTime.value=v.run.t;aim(state.t,v);applyInspectVisual(v);
+    stage.u.uTime.value=v.run.t;aim(state.t,v);applyInspectVisual(v,clean);
     const [,,sw,sh]=v.scissor??v.rect;
     if(sw>0&&sh>0)stage.render(v,{focus:k.clone().add(new Vector3(...v.off)),radius:far,exposure});
   }
@@ -527,12 +528,14 @@ function savePng(){
   const shot=viewBox(true),prevR=views.map(v=>v.rect),prevS=views.map(v=>v.scissor);
   const swapped=prevR.some((r,i)=>r.some((n,j)=>n!==shot.rects[i][j]))||prevS.some((s,i)=>!s||s.some((n,j)=>n!==shot.scissors[i][j]));
   if(swapped)views.forEach((v,i)=>{v.rect=shot.rects[i];v.scissor=shot.scissors[i];});
-  renderStill();
+  const omitMarkers=views.length>1&&activePlate()>=0;
+  renderStill(0,omitMarkers);
   const sy=Math.max(0,view.height-(shot.y+shot.H)),sw=Math.min(shot.W,view.width-shot.x),sh=Math.min(shot.H,view.height-sy);
   const out=document.createElement('canvas');out.width=sw;out.height=sh;
   const ctx=out.getContext('2d');
   ctx.drawImage(view,shot.x,sy,sw,sh,0,0,sw,sh);
-  if(swapped){stage.clear();views.forEach((v,i)=>{v.rect=prevR[i];v.scissor=prevS[i];});renderStill();}
+  if(swapped){stage.clear();views.forEach((v,i)=>{v.rect=prevR[i];v.scissor=prevS[i];});}
+  if(swapped||omitMarkers)renderStill();
   if(views.length>1){
     const dpr=stage.dpr,lw=Math.max(1,Math.round(dpr));
     const nameA=techniques[views[0].tech].name,nameB=techniques[views[1].tech].name;
@@ -721,10 +724,11 @@ function activePlate(){
   if(!inspected||document.body.classList.contains('plain')||!views[0]||views[0].s!==inspected.s||inspected.plate>=views[0].s.Q)return -1;
   return inspected.plate;
 }
-function applyInspectVisual(v){
-  const p=activePlate();
-  stage.u.uPick.value=p;
-  if(p>=0&&v.seen>=-8)v.outline.update(v,p,stage.camera.position,state.stress,inspected.peak?[v.rect[2],v.rect[3],stage.dpr]:null);
+function applyInspectVisual(v,clean=false){
+  const p=clean?-1:activePlate();
+  const show=p>=0&&v.seen>=-8&&!hiddenPlate(v,p,cutPlane());
+  stage.u.uPick.value=show?p:-1;
+  if(show)v.outline.update(v,p,stage.camera.position,state.stress,inspected.peak||views.length>1?[v.rect[2],v.rect[3],stage.dpr]:null);
   else v.outline.hide();
 }
 function clearInspect(redraw=true){
@@ -750,14 +754,74 @@ function setInspect(plate,tech=null){
   inspected={plate,tech:v.tech,s:v.s};inspectKey='';
   updateInspect(true);
   wake();
-  return inspectPlate(v,plate,metres());
+  return inspectPlate(v,plate,metres(),cutPlane());
+}
+function signed(value,digits=1){
+  const n=Math.abs(value).toFixed(digits);
+  return (+n===0?'':value>0?'+':'−')+n;
+}
+// Subtract at display precision so the numbers in the two columns add up.
+function plateReading(info,v){
+  const waiting=(v.run.ready??1)<1?'Baking…':v.seen<-8||v.joins&&Math.abs(v.run.t-state.t)>1e-6?'Syncing…':null;
+  return {
+    ...info,hidden:waiting||info.hidden,
+    strain:Math.round(info.strain*1000)/1000,heat:Math.round(info.heat*100)/100,
+    move:Math.round(info.move*10)/10,tearTime:info.tearTime===null?null:Math.round(info.tearTime*100)/100,
+  };
+}
+function compareReadout(pair){
+  const readings=pair.map((info,i)=>plateReading(info,views[i])),delta=plateDelta(...readings);
+  const values=readings.map(info=>{
+    if(info.hidden)return ['–',info.hidden,'–','–'];
+    const status=info.tearTime===null?info.status:`Torn at ${info.tearTime.toFixed(2)}s`;
+    return [signed(100*info.strain)+'%',status,info.move.toFixed(1),Math.round(100*info.heat)+'%'];
+  });
+  const diff=delta?[
+    signed(delta.strain*100)+' pp',
+    delta.only?delta.only+' only':delta.tear===null?'–':signed(delta.tear,2)+' s',
+    signed(delta.move),signed(delta.heat*100,0)+' pp',
+  ]:['–','–','–','–'];
+  const table=$('insCompare');
+  for(const [i,info] of pair.entries()){
+    const name=$(i?'insB':'insA'),tech=techniques[info.tech];
+    if(name.textContent!==tech.short){name.textContent=tech.short;name.title=tech.name;}
+  }
+  // Keep the table and row headers stable during playback.
+  [...values,diff].forEach((column,c)=>column.forEach((text,r)=>{
+    const cell=table.tBodies[0].rows[r].cells[c+1];
+    if(cell.textContent===text)return;
+    cell.textContent=text;
+    cell.className=text==='–'?'na':r===0?(text.startsWith('+')?'insPull':text.startsWith('−')?'insPress':''):
+      r===1&&text.startsWith('Torn')?'insHot':'';
+  }));
 }
 function updateInspect(force=false){
   if(!inspected){$('inspector').hidden=true;return;}
   const v=inspectView();
   if(!v||v.s!==inspected.s||inspected.plate>=v.s.Q){clearInspect(false);return;}
   syncNext();
-  const info=inspectPlate(v,inspected.plate,metres());
+  const multi=views.length>1,viewIdx=views.indexOf(v),cut=cutPlane(),length=metres();
+  const pair=views.map(view=>inspectPlate(view,inspected.plate,length,cut)),info=pair[viewIdx];
+  const card=$('inspector'),upright=small.matches&&innerHeight>innerWidth;
+  const away=Boolean(inspected.peak?.away);
+  card.classList.toggle('top',away&&upright);
+  card.classList.toggle('left',away&&!upright);
+  card.classList.toggle('compare',multi);
+  card.hidden=false;
+  $('insCompare').hidden=!multi;
+  $('insTechWrap').hidden=!multi;
+  $('insStatus').hidden=multi;
+  if(multi){
+    compareReadout(pair);
+    const key=`pair|${info.id}|${viewIdx}|${info.tech}|${info.zone}`;
+    if(!force&&key===inspectKey)return;
+    inspectKey=key;
+    $('insId').textContent=`Plate #${info.id}`;
+    $('insSw').className=viewIdx?'sw b':'sw a';$('insTech').textContent=techniques[v.tech].short;
+    $('insZoneText').textContent=info.zone;
+    card.querySelector('.insGrid').hidden=$('insMeter').hidden=$('insNote').hidden=true;
+    return;
+  }
   const strainPct=Math.abs(info.strain)*100;
   const strainTxt=strainPct<.05?'0.0%':(info.strain>0?'+':'−')+(strainPct<99.95?strainPct.toFixed(1):Math.round(strainPct))+'%';
   const strainCls=strainPct<.05?'':info.strain>0?'insPull':'insPress';
@@ -766,16 +830,11 @@ function updateInspect(force=false){
   const distTxt=Math.round(info.distance).toLocaleString('en')+' m';
   const seamsTxt=!info.consumed&&info.hasSim&&info.tornSeams>0?` · ${info.tornSeams}/${info.joinedSeams} seams torn`:'';
   const zoneTxt=info.zone+seamsTxt;
-  const viewIdx=views.indexOf(v),multi=views.length>1,techName=techniques[v.tech].short;
-  const stackedTop=multi&&!state.wipe&&small.matches&&innerHeight>innerWidth&&viewIdx===1;
   const barPct=info.hasSim?Math.round(info.tearRatio*100):0;
   const barCls=info.statusKey==='torn'||info.statusKey==='detached'?'torn':info.tearRatio>=.5?'warn':'';
-  const key=`${info.id}|${info.status}|${zoneTxt}|${strainTxt}|${limitTxt}|${heatTxt}|${distTxt}|${info.distLabel}|${barPct}|${barCls}|${multi?viewIdx+':'+techName:'-'}|${stackedTop?1:0}${innerHeight>innerWidth?1:0}|${info.note??''}`;
+  const key=`${info.id}|${info.status}|${zoneTxt}|${strainTxt}|${limitTxt}|${heatTxt}|${distTxt}|${info.distLabel}|${barPct}|${barCls}|${info.note??''}`;
   if(!force&&key===inspectKey)return;
   inspectKey=key;
-  const tw=$('insTechWrap'),sw=$('insSw');
-  tw.hidden=!multi;
-  if(multi){sw.className=viewIdx?'sw b':'sw a';$('insTech').textContent=techName;}
   $('insId').textContent=`Plate #${info.id}`;
   const st=$('insStatus');st.textContent=info.status;st.dataset.status=info.statusKey;
   $('insZoneText').textContent=zoneTxt;
@@ -788,11 +847,6 @@ function updateInspect(force=false){
   $('insDistLabel').textContent=info.distLabel;
   $('insDist').textContent=distTxt;
   const noteEl=$('insNote');noteEl.hidden=!info.note;if(info.note)noteEl.textContent=info.note;
-  // Upright phones swap bottom for top, the rest right for left.
-  const away=Boolean(inspected.peak?.away),upright=small.matches&&innerHeight>innerWidth;
-  $('inspector').classList.toggle('top',stackedTop!==(away&&upright));
-  $('inspector').classList.toggle('left',away&&!upright);
-  $('inspector').hidden=false;
 }
 function pickAt(cx,cy,shellOnly=false){
   if(baking()||document.body.classList.contains('plain'))return {skip:true};
@@ -877,8 +931,9 @@ function commitInspect(picked,peak=null){
   inspected={plate:picked.hit,tech:v.tech,s:v.s,peak};inspectKey='';
   updateInspect(true);
   wake();
-  const info=inspectPlate(v,picked.hit,metres());
-  $('announced').textContent=`${peak?`${peak.rank} of ${peak.count}: `:''}Plate #${info.id}, ${info.zone}, ${info.status}`;
+  const info=inspectPlate(v,picked.hit,metres(),cutPlane());
+  const status=views.length>1?views.map((view,i)=>techniques[view.tech].name+' '+$('insCompare').rows[2].cells[i+1].textContent).join(', '):info.status;
+  $('announced').textContent=`${peak?`${peak.rank} of ${peak.count}: `:''}Plate #${info.id}, ${info.zone}, ${status}`;
   return picked.hit;
 }
 function inspectAt(cx,cy){return commitInspect(pickAt(cx,cy));}
@@ -1557,7 +1612,7 @@ try{
   choose();
   stage=new Stage(view,{low:tier==='low'});
   wire();controls();restart(startAt,startAt!==null&&rawT&&/^-?\d+\.\d{2}$/.test(rawT.trim())?2:1);
-  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,swapCompare,damageMetric:setDamageMetric,damageCsv,exportCsv,loop:setLoop,inspect:(plate,tech)=>plate===undefined?(inspected&&inspectView()?inspectPlate(inspectView(),inspected.plate,metres()):null):setInspect(plate,tech),inspectAt,inspectPeak,nextPeak,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
+  window.lab={state,stage,costs,scenarios,get views(){return views;},get goal(){return goal;},firstTear,jumpFirstTear,step:stepTime,restart,resetHull,material:setMaterial,controls,angle:setAngle,cut:setCut,compareMode:setCompareMode,swapCompare,damageMetric:setDamageMetric,damageCsv,exportCsv,loop:setLoop,inspect:(plate,tech)=>plate===undefined?(inspected&&inspectView()?inspectPlate(inspectView(),inspected.plate,metres(),cutPlane()):null):setInspect(plate,tech),inspectAt,inspectPeak,nextPeak,cutaway(on,axis,depth){if(typeof on==='boolean')state.cutaway=on;if(axis==='side'||axis==='slice')state.cutAxis=axis;if(typeof depth==='number'&&Number.isFinite(depth))state.cutDepth=Math.round(clamp(depth,0,100));sync();},link:linkFor,savePng,get orbit(){return orbit;},tier:()=>tier,
     // Tests step the clock by hand: small steps, so sparks are born in order.
     seek(t,dt=1/30){while(state.t<t-1e-6){state.t=Math.min(t,state.t+dt);for(const v of views){if(v.run.bake)v.run.bake(1e9);v.to(state.t);}}state.playing=false;draw(0);sync();},draw,sync,rebuild};
   wake();

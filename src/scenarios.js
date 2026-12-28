@@ -5,7 +5,7 @@ import {smooth,random} from './util.js';
 
 // Each scenario sets the hulls in place, gives the live solver its
 // forces and tells the simpler techniques where the damage starts.
-const turn=(yaw,pitch=0)=>{const c=Math.cos(yaw),s=Math.sin(yaw),k=Math.cos(pitch),z=Math.sin(pitch);
+export const turn=(yaw,pitch=0)=>{const c=Math.cos(yaw),s=Math.sin(yaw),k=Math.cos(pitch),z=Math.sin(pitch);
   return (x,y,w)=>{const a=x*k-y*z,b=x*z+y*k;return [a*c+w*s,b,-a*s+w*c];};};
 
 // Straight in from a point on the skin.

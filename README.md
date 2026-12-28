@@ -23,6 +23,8 @@ Press **O** or tick *Turntable* in *View* to circle the hull, even while paused.
 
 Tick *Compare with* to see two techniques side by side or across a swipeable *Curtain*. Use *Swap* to exchange sides at the same moment. The curtain stays put and the camera follows the new left-hand technique. Read or scrub the live *Damage over time* curves (tears, strain and spread) in the panel.
 
+Pick a plate on either hull or use *Inspect peak* to follow the same plate in both techniques. The inspector shows B minus A. Strain and heat differences are in percentage points (pp). *Move* measures how far the plate centre has moved from its starting position. *A only* or *B only* means a seam has torn in just that simulation. Opening a pre-cut section does not count as a tear.
+
 - [RESEARCH.md](RESEARCH.md): what really happens, how films and games fake it, and sources
 - [IDEAS-FOR-ARMADA.md](IDEAS-FOR-ARMADA.md): what could move into a game with a fleet on screen, and what it costs
 

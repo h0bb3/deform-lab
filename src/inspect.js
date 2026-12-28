@@ -1,5 +1,6 @@
 import {Raycaster,Vector2,Vector3,Triangle,Sphere,BufferGeometry,BufferAttribute,LineLoop,Mesh,Vector4,RawShaderMaterial,Scene,GLSL3,DoubleSide} from 'three';
 import {KIND} from './structure.js';
+import {turn} from './scenarios.js';
 import {clamp} from './util.js';
 import {cuts} from './shaders.js';
 
@@ -56,6 +57,41 @@ function partedAt(sim,u,v){
     u=sim.parent[u];
   }
   return first;
+}
+
+// A tear can part several plates, including neighbours of the event's quad.
+// The tape can already contain the next split, so check the displayed time.
+function firstParting({s,run},plate){
+  const {q,sim}=run,o=plate*4;
+  let at=Infinity;
+  for(let e=0;e<4;e++){
+    const m=o+e,k=s.next[m];
+    if(k<0)continue;
+    at=Math.min(at,partedAt(sim,q[m],q[k*4+s.nextA[m]]),partedAt(sim,q[o+((e+1)&3)],q[k*4+s.nextB[m]]));
+  }
+  return sim.events[at]?.time<=run.t+1e-6?at:null;
+}
+
+// A partly cut plate still carries load and has a pickable contour. The shaders
+// clip its remaining edges. Only remove the marker when the whole plate is gone.
+export function hiddenPlate({s,run},plate,cut){
+  const radius=run.well?.cut(run.t)??0;
+  if(radius&&run.well.outer[plate]<radius)return 'Swallowed';
+  if(!cut||!(cut[0]||cut[1]||cut[2]))return null;
+  const {rest,quads}=s;
+  const depth=j=>rest[j]*cut[0]+rest[j+1]*cut[1]+rest[j+2]*cut[2]-cut[3];
+  for(let k=0;k<4;k++){
+    const i=quads[plate*4+k]*3,a=depth(i);
+    if(a<=0&&(!radius||!run.well.contains(rest[i],rest[i+1],rest[i+2],radius)))return null;
+    if(!radius)continue;
+    // Both cuts at once: the plane creates new corners on crossing edges.
+    // If even those are inside the sphere, no part of the cut quad survives.
+    const j=quads[plate*4+((k+1)&3)]*3,b=depth(j);
+    if((a>0)===(b>0))continue;
+    const f=a/(a-b),at=m=>rest[i+m]+f*(rest[j+m]-rest[i+m]);
+    if(!run.well.contains(at(0),at(1),at(2),radius))return null;
+  }
+  return 'Clipped';
 }
 
 // Bays whose inside is drawn (matching Model.show).
@@ -176,15 +212,10 @@ export function rankHotPlates(view,{cut=[0,0,0,0],mode='strain',limit=5}={}){
     return list.sort((a,b)=>b.score-a.score||a.plate-b.plate).slice(0,limit);
   };
   if(mode==='tears'&&sim){
-    const ev=sim.events,q=run.q;
+    const ev=sim.events;
     const first=top(i=>{
-      let at=Infinity;
-      for(let e=0;e<4;e++){
-        const m=i*4+e,k=s.next[m];
-        if(k<0)continue;
-        at=Math.min(at,partedAt(sim,q[m],q[k*4+s.nextA[m]]),partedAt(sim,q[i*4+((e+1)&3)],q[k*4+s.nextB[m]]));
-      }
-      if(!(ev[at]?.time<=t+1e-6))return null;
+      const at=firstParting(view,i);
+      if(at===null)return null;
       // One tear parts several plates: the one whose bar gave way goes first.
       return {score:-at+(ev[at].quad===i?.5:0),time:ev[at].time,mode:'tears'};
     });
@@ -198,7 +229,7 @@ export function rankHotPlates(view,{cut=[0,0,0,0],mode='strain',limit=5}={}){
 }
 
 // Pure read-only per-plate inspection snapshot at the view's displayed moment.
-export function inspectPlate(view,plate,metresLen=1200){
+export function inspectPlate(view,plate,metresLen=1200,cut=null){
   if(!view||plate==null||plate<0||plate>=view.s.Q)return null;
   const {s,def,run,tech}=view,x=run.x,q=run.q,sim=run.sim??null,hasSim=Boolean(sim);
   const t=run.t??0,kind=s.kind[plate],kindLabel=kindNames[kind]??'Plate';
@@ -214,13 +245,21 @@ export function inspectPlate(view,plate,metresLen=1200){
   const cx=(x[n0*3]+x[n1*3]+x[n2*3]+x[n3*3])*.25;
   const cy=(x[n0*3+1]+x[n1*3+1]+x[n2*3+1]+x[n3*3+1])*.25;
   const cz=(x[n0*3+2]+x[n1*3+2]+x[n2*3+2]+x[n3*3+2])*.25;
+  // From the initial world position, including each hull's placement in a collision.
+  const scale=metresLen/1200,h=def.hulls[s.body[s.quads[o]]];
+  let [X,Y,Z]=s.centre.subarray(plate*3,plate*3+3);
+  if(h.at){
+    [X,Y,Z]=turn(h.yaw??0,h.pitch)(X,Y,Z);
+    X+=h.at[0];Y+=h.at[1];Z+=h.at[2];
+  }
+  const move=t>0?Math.hypot(cx-X,cy-Y,cz-Z)*scale:0;
   const hitAt=def.hulls.length>1&&(run.sim?.hitAt??run.hitAt);
   const hitTime=run.sim?.firstHit??run.contact??Infinity;
   // After a salvo, the round that landed closest on the whole hull.
   const from=h=>Math.hypot(...[0,1,2].map(m=>s.centre[plate*3+m]-h.at[m]));
   const near=def.hits?.reduce((a,b)=>from(b)<from(a)?b:a).at;
   const origin=near??(hitAt&&t>=hitTime?hitAt:def.source);
-  const distance=Math.hypot(cx-origin[0],cy-origin[1],cz-origin[2])*(metresLen/1200);
+  const distance=Math.hypot(cx-origin[0],cy-origin[1],cz-origin[2])*scale;
   const distLabel=run.well?'From well':def.short==='Blast'?'From blast':def.short==='Twist'?'From source':'From impact';
 
   const {strain,absStrain,stretch,compress,tearLimit,yieldLimit,load}=plateStrain(view,plate);
@@ -270,7 +309,9 @@ export function inspectPlate(view,plate,metresLen=1200){
     note='Rigid pre-cut blocks — switch to Live plates or Baked for strain and fracture.';
   }
 
-  const consumed=run.well&&run.well.outer[plate]<run.well.cut(t);
+  const first=hasSim&&tornSeams?firstParting(view,plate):null;
+  const tearTime=first===null?null:sim.events[first].time*scale;
+  const hidden=hiddenPlate(view,plate,cut),consumed=hidden==='Swallowed';
   if(consumed){
     status='Consumed';statusKey='detached';note='The whole plate has fallen into the well. Rewind to inspect it.';
   }
@@ -278,7 +319,20 @@ export function inspectPlate(view,plate,metresLen=1200){
     index:plate,id:plate+1,total:s.Q,tech,kind,kindLabel,bodyLabel,bay,zone,hasSim,bent:Boolean(run.bent),
     strain,stretch,compress,tearLimit,tearRatio,yieldLimit,yielded,
     tornSeams,openSeams,joinedSeams,heat,distance,distLabel,status,statusKey,note,consumed,
+    t,move,tearTime,hidden,
     section:run.chunkOf?run.chunkOf[plate]+1:null,
+  };
+}
+
+// Compare the same steel at the same moment. A pre-cut section opening is
+// never a simulated tear, and a missing time is different from zero seconds.
+export function plateDelta(a,b){
+  if(!a||!b||a.index!==b.index||a.hidden||b.hidden||Math.abs(a.t-b.t)>1e-6)return null;
+  const tornA=a.tearTime!==null,tornB=b.tearTime!==null;
+  return {
+    strain:b.strain-a.strain,move:b.move-a.move,heat:b.heat-a.heat,
+    tear:tornA&&tornB?b.tearTime-a.tearTime:null,
+    only:tornA===tornB?null:tornA?'A':'B',
   };
 }
 
@@ -304,7 +358,7 @@ void main(){
   o=vec4(uColor,uAlpha);
 }`;
 
-// A ring of fixed width on screen, so that a plate found from the list is easy to
+// A ring of fixed width on screen, so that a plate inside either hull is easy to
 // spot on a whole hull. It never gets smaller than a fingertip and grows with the plate.
 const ringVert=`precision highp float;
 uniform mat4 viewMatrix,projectionMatrix;
@@ -375,7 +429,7 @@ export class PlateOutline{
     this.visible=false;
   }
   update(view,plate,camPos,stressView=false,found=null){
-    // `found` is [width, height, dpr] of the view when the plate came from the list.
+    // `found` is [width, height, dpr] for a ranked plate or a comparison.
     this.ghost.visible=this.ring.visible=Boolean(found);
     if(found)this.screen.set(...found,0);
     const {s,run}=view;

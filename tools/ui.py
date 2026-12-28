@@ -1,9 +1,9 @@
-"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect|peak|peak-phone|peak-side|well|salvo ...]
+"""Walk the controls on phone and desktop. ui.py [url] [walk|desk|long|phone|side|again|share|tear|step|hull|idle|panel|png|cam|orbit|plates|wipe|swap|damage|cutaway|materials|loop|inspect|compare-plate|peak|peak-phone|peak-side|well|salvo ...]
 The parts do not depend on each other: run them side by side to save time."""
 from playwright.sync_api import sync_playwright
 import os, struct, sys, zlib
 args=sys.argv[1:];url=next((a for a in args if '://' in a),'http://127.0.0.1:8788/')
-parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect','peak','peak-phone','peak-side','well','salvo']
+parts=[a for a in args if '://' not in a] or ['walk','desk','long','phone','side','again','share','tear','step','hull','idle','panel','png','cam','orbit','plates','wipe','swap','damage','cutaway','materials','loop','inspect','compare-plate','peak','peak-phone','peak-side','well','salvo']
 def note(p,n):
     p.on('pageerror',lambda e:print(n,'ERROR',e));p.on('console',lambda m:print(n,m.type,m.text[:300]) if m.type in('error','warning') and 'GPU stall' not in m.text else None)
 # Pause in the middle of the damage: every change of comparison must end on that same moment.
@@ -2244,20 +2244,123 @@ def inspect(b):
     pp.screenshot(path='shots/inspect-phone-667-compare.png')
     check(f'phone 667x375 landscape compare clears #nameA, #nameB and header ({pl667})',
           not pl667['ovA'] and not pl667['ovB'] and not pl667['ovH'] and pl667['wide']==0)
-    # 390x844 portrait stacked compare: inspecting bottom view moves card to top half so bottom hull stays unobstructed!
+    # Stacked comparison keeps both hulls clear, even when picking the bottom one.
     pp.set_viewport_size({'width':390,'height':844});pp.wait_for_timeout(250)
     pp.evaluate('lab.inspect(963,"bent")');pp.wait_for_timeout(150)
     ps_bot=pp.evaluate("""(()=>{
-      const ir=inspector.getBoundingClientRect(),hr=document.querySelector('header').getBoundingClientRect(),na=nameA.getBoundingClientRect();
-      return {top:inspector.classList.contains('top'),belowH:ir.top>=hr.bottom-1,aboveNameA:ir.bottom<=na.top+1};
+      const ir=inspector.getBoundingClientRect(),na=nameA.getBoundingClientRect(),nb=nameB.getBoundingClientRect();
+      return {between:ir.top>=na.bottom-1&&ir.bottom<=nb.top+1,source:lab.inspect().tech};
     })()""")
     pp.screenshot(path='shots/inspect-phone-390-compare-bot.png')
-    check(f'phone 390x844 stacked compare moves card to top half when inspecting bottom view ({ps_bot})',
-          ps_bot['top'] and ps_bot['belowH'] and ps_bot['aboveNameA'])
+    check(f'phone 390x844 bottom pick stays between both labels ({ps_bot})',ps_bot['between'] and ps_bot['source']=='bent')
     pp.tap('#closeInspect');pp.wait_for_timeout(150)
     check('phone tap × closes inspector',pp.evaluate('inspector.hidden&&lab.inspect()===null'))
     check(f'zero page/console errors during inspect suite ({errs})',len(errs)==0)
     pctx.close()
+def compare_plate(b):
+    """One material plate, two independent poses. Use the actual picks, controls and WebGL passes."""
+    os.makedirs('shots',exist_ok=True)
+    hook="""()=>{
+      window.drawn=[];
+      const render=lab.stage.render.bind(lab.stage);
+      lab.stage.render=(v,opt)=>{drawn.push([v.tech,lab.stage.u.uPick.value,v.outline.visible]);return render(v,opt)};
+    }"""
+    read="""()=>{
+      const i=lab.inspect(),r=inspector.getBoundingClientRect(),rows=[...insCompare.rows].map(tr=>[...tr.cells].slice(1).map(c=>c.textContent));
+      const marked=lab.views.every(({run,outline:o})=>{
+        const centre=[0,1,2].map(m=>[0,1,2,3].reduce((n,k)=>n+run.x[3*run.q[i.index*4+k]+m]/4,0));
+        return o.visible&&o.ring.visible&&o.ghost.visible&&centre.every((x,j)=>Math.abs(x-o.ringAt.getComponent(j))<1e-6);
+      });
+      const fits=r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=document.querySelector('footer').getBoundingClientRect().top
+        &&inspector.scrollWidth<=inspector.clientWidth+1&&[nameA,nameB,scenes,...(lab.state.wipe?[curtain.querySelector('.grip')]:[])].every(el=>{
+          const b=el.getBoundingClientRect();return b.right<=r.left||b.left>=r.right||b.bottom<=r.top||b.top>=r.bottom;
+        });
+      return {id:i.id,tech:i.tech,rows,marked,fits,next:insNext.textContent,open:!inspector.hidden&&!insCompare.hidden&&insId.textContent==='Plate #'+i.id};
+    }"""
+    for w,h in [(1440,900),(390,844),(844,390)]:
+        mobile=w!=1440;errors=[]
+        ctx=b.new_context(viewport={'width':w,'height':h},device_scale_factor=2 if mobile else 1,is_mobile=mobile,has_touch=mobile)
+        p=ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)))
+        p.on('console',lambda c:errors.append(c.text[:300]) if c.type=='error' else None)
+        click=p.tap if mobile else p.click
+        def load(q):
+            p.goto(url+'?detail=low&'+q);p.wait_for_function('window.lab');settle(p);p.evaluate(hook)
+        def look():
+            p.wait_for_timeout(180);return p.evaluate(read)
+        def idle_after(label):
+            p.wait_for_function("fps.textContent==='–'");p.evaluate('drawn.length=0');p.wait_for_timeout(500)
+            check(f'plate {w} {label} 0 idle renders',p.evaluate('drawn.length===0'))
+        def deltas(rows):
+            number=lambda s:float(s.split()[0].replace('−','-').rstrip('%'))
+            for i in [1,3,4]:
+                a,b,d=map(number,rows[i])
+                if abs(b-a-d)>1e-6:return False
+            return True
+        load('scene=reactor&tech=live&with=bent&t=1.8')
+        for side,tech in [(1,'bent'),(0,'live')]:
+            xy=p.evaluate("i=>{const [x,y,w,h]=lab.views[i].rect,d=lab.stage.dpr;return [(x+w/2)/d,innerHeight-(y+h/2)/d]}",side)
+            (p.touchscreen.tap if mobile else p.mouse.click)(*xy)
+            p.wait_for_function('tech=>lab.inspect()?.tech===tech',arg=tech,timeout=5000)
+            a=look()
+            check(f'plate {w} pick {tech} marks both poses and fits',a['open'] and a['marked'] and a['fits'] and a['rows'][0]==['A Live','B Bent','Δ B − A'])
+        if mobile:click('#more');p.wait_for_timeout(300)
+        click('#inspectPeak');a=look();rows=a['rows']
+        check(f'plate {w} first tear and delta {rows}',a['marked'] and a['fits'] and a['next']=='1/5 ›' and
+              rows[2][0].startswith('Torn at ') and rows[2][2]=='A only' and rows[1][2].endswith(' pp') and rows[4][0].endswith('%') and deltas(rows))
+        p.screenshot(path=f'shots/plate-{w}-split.png')
+        click('#insNext');n=look()
+        check(f'plate {w} Next moves both rings',n['marked'] and n['id']!=a['id'] and n['next']=='2/5 ›')
+        p.evaluate('swapCompare.click()');s=look()
+        check(f'plate {w} Swap reverses columns and tear side',s['marked'] and s['id']==n['id'] and s['next']==n['next']
+              and s['rows'][0]==['A Bent','B Live','Δ B − A'] and s['rows'][2][2]=='B only'
+              and all(r[:2]==q[1::-1] for r,q in zip(s['rows'][1:],n['rows'][1:])) and deltas(s['rows']))
+        idle_after('split after Swap')
+        click('#stepFwd');settle(p);f=look()
+        check(f'plate {w} step updates both poses',f['marked'] and f['id']==s['id'] and f['next']=='Peak ›' and f['rows'][3]!=s['rows'][3])
+        slide(p,'time',0);settle(p);z=look()
+        check(f'plate {w} no future tear on rewind',z['marked'] and z['rows'][1]==['0.0%','0.0%','0.0 pp']
+              and z['rows'][2]==['Intact','Intact','–'] and z['rows'][3]==['0.0']*3)
+        slide(p,'time',205);settle(p);p.evaluate("lab.compareMode('curtain');lab.cut(50)");c=look()
+        grip=p.locator('#curtain .grip').bounding_box();x=grip['x']+grip['width']/2;y=grip['y']+grip['height']/2
+        p.mouse.move(x,y);p.mouse.down();p.mouse.move(x*1.35,y,steps=6);p.mouse.up();d=look()
+        check(f'plate {w} curtain drag keeps the same readings and two markers',d['fits'] and d['marked'] and d['rows']==c['rows']
+              and d['id']==n['id'] and p.evaluate('lab.state.cut>65&&lab.views[0].scissor[2]===lab.views[1].scissor[0]'))
+        p.screenshot(path=f'shots/plate-{w}-curtain.png')
+        # With the curtain moved, the same screen point belongs to the opposite technique.
+        for cut,tech in [(75,'bent'),(25,'live')]:
+            p.evaluate('cut=>lab.cut(cut)',cut);p.wait_for_timeout(150)
+            (p.touchscreen.tap if mobile else p.mouse.click)(x,y)
+            p.wait_for_timeout(450);picked=look()
+            check(f'plate {w} curtain pick {tech}',picked['tech']==tech and picked['marked'] and picked['fits'] and deltas(picked['rows']))
+        idle_after('curtain')
+        p.evaluate("document.activeElement?.blur()");p.keyboard.press('h');p.wait_for_timeout(250)
+        check(f'plate {w} H hides both markers and table',p.evaluate("getComputedStyle(inspector).display==='none'&&lab.views.every(v=>!v.outline.visible)"))
+        p.keyboard.press('h');p.wait_for_timeout(250)
+        if not mobile:
+            p.evaluate('drawn.length=0')
+            with p.expect_download() as dl:p.evaluate('lab.savePng()')
+            dl.value.save_as('shots/plate-clean.png')
+            check('plate PNG omits both markers and restores them on screen',p.evaluate("drawn.slice(0,2).every(([,i,on])=>i===-1&&!on)&&drawn.length===4&&drawn.slice(2).every(([,i,on])=>i===lab.inspect().index&&on)"))
+            p.evaluate("lab.swapCompare();lab.inspectPeak()");a=look()
+            p.select_option('#other','baked');settle(p);baked=look()
+            check('plate change to Baked compares the same first tear',baked['marked'] and baked['id']==a['id'] and baked['rows'][0][1]=='B Baked'
+                  and baked['rows'][2][0]==baked['rows'][2][1] and baked['rows'][2][2]=='0.00 s')
+            p.click('#swapCompare');p.select_option('#other','rigid');settle(p);rigid=look()
+            check('plate Baked vs Rigid has no invented fracture',rigid['marked'] and rigid['rows'][0][0:2]==['A Baked','B Rigid'] and rigid['rows'][2][2]=='A only')
+            p.evaluate("lab.cutaway(true,'side',100)");p.wait_for_timeout(250)
+            check('plate Cutaway hides both contours and deltas',p.evaluate("lab.views.every(v=>!v.outline.visible)&&[...insCompare.rows[2].cells].slice(1).map(c=>c.textContent).join()==='Clipped,Clipped,–'"))
+            p.evaluate('lab.cutaway(false)');check('plate cut restored',look()['marked'])
+            p.uncheck('#compare');settle(p)
+            check('plate single card restored',p.evaluate("insCompare.hidden&&!insStatus.hidden&&!inspector.querySelector('.insGrid').hidden&&lab.inspect().tech==='baked'"))
+            load('scene=well&tech=live&with=rigid&t=3')
+            p.evaluate('const a=lab.views[0].run.well.outer;lab.inspect(a.indexOf(Math.min(...a)))');p.wait_for_timeout(200)
+            check('plate well hides swallowed steel',p.evaluate("lab.views.every(v=>!v.outline.visible)&&[...insCompare.rows[2].cells].slice(1).map(c=>c.textContent).join()==='Swallowed,Swallowed,–'"))
+            slide(p,'time',0);settle(p)
+            check('plate well rewind restores both sides',look()['marked'])
+            idle_after('well rewind')
+        check(f'plate {w} no browser errors {errors}',not errors)
+        ctx.close()
+
 def peak(b,*sizes):
     """Inspect peak finds the worst or first torn plate, and Next steps through the list."""
     os.makedirs('shots',exist_ok=True)
@@ -2592,6 +2695,7 @@ with sync_playwright() as pw:
     if 'materials' in parts:materials(b)
     if 'loop' in parts:loop(b)
     if 'inspect' in parts:inspect(b)
+    if 'compare-plate' in parts:compare_plate(b)
     if 'peak' in parts:peak(b,(1440,900))
     if 'peak-phone' in parts:peak(b,(390,844))
     if 'peak-side' in parts:peak(b,(844,390))
